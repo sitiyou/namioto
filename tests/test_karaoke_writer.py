@@ -37,6 +37,23 @@ def test_dumping_is_idempotent():
     assert dumps(parse(once)) == once
 
 
+@pytest.mark.parametrize("source", ["季節[き,せつ], (screen-door).3...", "a\n@2{(-)}--\nb", "3.(14)"])
+def test_display_punctuation_survives_canonical_write_back(source):
+    lyrics = parse(source)
+    lyrics.source = None
+    written = dumps(lyrics)
+    restored = parse(written)
+    assert len(restored.chapters) == len(lyrics.chapters)
+    before, after = sound_lines(lyrics), sound_lines(restored)
+    assert [row.text for row in after] == [row.text for row in before]
+    assert [row.sounds for row in after] == [row.sounds for row in before]
+    lines = [line for chapter in lyrics.chapters for line in chapter.lines]
+    restored_lines = [line for chapter in restored.chapters for line in chapter.lines]
+    assert [note_groups(line, row) for line, row in zip(restored_lines, after, strict=True)] == [
+        note_groups(line, row) for line, row in zip(lines, before, strict=True)
+    ]
+
+
 def test_a_track_and_a_chapter_separator_are_written():
     assert dumps(parse("あ\n\n---\n\n@2{い}")) == "あ\n\n---\n\n@2{い}"
 

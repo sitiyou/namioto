@@ -11,13 +11,15 @@ Qt-free.
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from itertools import groupby
 
 from namioto.karaoke.model import Chapter, Group, KrcError, Line, Lyrics, Unit, _has_join, unit_words, validate
+from namioto.karaoke.parser import CHAPTER_MARKER, SUFFIX_DOT
 
 SEPARATOR = "\n---\n"
-META = set("#\n[]().-,{}\r\f\xa0")
+META = set("#\n[](){}\r\f\xa0")
 
 
 def dumps(lyrics: Lyrics, *, dotted: bool = False) -> str:
@@ -100,9 +102,16 @@ def _chapter_text(chapter: Chapter, dotted: bool = False, *, preserve_groups: bo
 
 
 def _line_text(line: Line, dotted: bool = False, *, preserve_groups: bool = False) -> str:
+    literal_marker = re.fullmatch(CHAPTER_MARKER, "".join(unit.text for unit in line.units)) is not None
     return _owned_text(
-        (_unit_text(unit, dotted, ownership=_channel(unit) is None, preserve_groups=preserve_groups), _channel(unit))
-        for unit in line.units
+        (
+            _unit_text(
+                unit, dotted, ownership=_channel(unit) is None, preserve_groups=preserve_groups,
+                force_group=(literal_marker and index == 0) or _dot_needs_group(line.units, index),
+            ),
+            _channel(unit),
+        )
+        for index, unit in enumerate(line.units)
     )
 
 
@@ -128,14 +137,20 @@ def _owned_text(parts) -> str:
     return "".join(result)
 
 
-def _unit_text(unit: Unit, dotted: bool = False, *, ownership: bool = True, preserve_groups: bool = False) -> str:
+def _unit_text(
+    unit: Unit, dotted: bool = False, *, ownership: bool = True,
+    preserve_groups: bool = False, force_group: bool = False,
+) -> str:
     _check_text(unit.text)
     if ownership and _channel(unit) is not None:
-        inner = _unit_text(unit, dotted, ownership=False, preserve_groups=preserve_groups)
+        inner = _unit_text(
+            unit, dotted, ownership=False, preserve_groups=preserve_groups, force_group=force_group,
+        )
         return _owned_text([(inner, _channel(unit))])
     words = unit.base.words if isinstance(unit.base, Group) else [unit.base]
     base = _owned_text((word.char, (word.channel, word.color_channel)) for word in words) if ownership else unit.text
-    text = f"({base})" if _needs_group(unit, preserve_groups=preserve_groups) else base
+    grouped = force_group or _needs_group(unit, preserve_groups=preserve_groups)
+    text = f"({base})" if grouped else base
     if unit.ruby is not None:
         ruby = ",".join(
             _ruby_text(part, dotted, ownership=ownership, preserve_groups=preserve_groups)
@@ -170,13 +185,27 @@ def _needs_group(unit: Unit, *, preserve_groups: bool = False) -> bool:
     return not (unit.ruby is not None and unit.is_kanji())
 
 
+def _dot_needs_group(units: list[Unit], index: int) -> bool:
+    """Keep a literal final dot from combining with the next unit into a suffix."""
+    if index + 1 == len(units) or not units[index].text.endswith("."):
+        return False
+    following = units[index + 1].text[:1]
+    return following == "+" or following.isdecimal()
+
+
 def _ruby_text(
     part: list[Unit], dotted: bool = False, *, ownership: bool = True, preserve_groups: bool = False
 ) -> str:
     if not part:
         raise KrcError("a ruby part may not be empty")
+    if any("," in unit.text for unit in part):
+        raise KrcError("a ruby part may not contain a literal ASCII comma")
     return "".join(
-        _unit_text(inner, dotted, ownership=ownership, preserve_groups=preserve_groups) for inner in part
+        _unit_text(
+            inner, dotted, ownership=ownership, preserve_groups=preserve_groups,
+            force_group=_dot_needs_group(part, index),
+        )
+        for index, inner in enumerate(part)
     )
 
 
@@ -186,3 +215,5 @@ def _check_text(text: str) -> None:
     forbidden = META.intersection(text)
     if forbidden:
         raise KrcError(f"a word's text may not hold {sorted(forbidden)!r}")
+    if re.search(SUFFIX_DOT, text):
+        raise KrcError("use a full-width dot before a digit or plus inside a literal group")

@@ -9,6 +9,10 @@ the word the ruby belongs to, so a bare
 `季節[き,せつ]` reads the same as `(季節)[き,せつ]`, and a run of Latin letters (half- or full-width)
 is one word of one mora.
 
+Lyric text can contain commas, hyphens and ordinary periods. Chapter breaks occupy
+their own line, and a dot followed by a digit or plus is a suffix. Full-width
+parentheses are display text.
+
 `parse()` builds the model in `model.py` and validates it. Qt-free.
 """
 
@@ -17,34 +21,43 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from lark import Lark, Transformer, Tree
+from lark import Lark, Token, Transformer, Tree
 from lark.exceptions import LarkError, VisitError
 
 from namioto.karaoke.model import Chapter, Group, KrcError, Line, Lyrics, Ruby, Unit, Word, _has_join
 from namioto.karaoke.transforms import merge_words
 
-GRAMMAR = r"""
-start: _NEWLINE? chapter (_SEP chapter)*
-chapter: chapter_line (_NEWLINE chapter_line)* _NEWLINE?
-chapter_line: words
-words: (word|word_ruby|word_mora|word_join)+
-ruby_line: words ("," words)*
+CHAPTER_MARKER = r"[ \t]*-{3,}[ \t]*"
+CHAPTER_LINE = rf"{CHAPTER_MARKER}(?=\n|\Z)"
+EMPTY_CHAPTER = re.compile(rf"(?:\A\n*|^{CHAPTER_LINE}\n+){CHAPTER_LINE}", re.MULTILINE)
+SUFFIX_DOT = r"\.(?=[\d+])"
 
-word: WORD | OPEN WORD+ CLOSE
-word_ruby: word "[" ruby_line "]"
-word_mora: (word|word_ruby) "." INTEGER
-word_join: (word|word_ruby) "." "+"
+GRAMMAR = r"""
+start: _NEWLINE? chapter (SEP chapter)*
+chapter: chapter_line (_NEWLINE chapter_line)* _NEWLINE?
+chapter_line: words{lyric_char}
+words{char}: (word{char}|word_ruby{char}|word_mora{char}|word_join{char})+ -> words
+ruby_line: words{WORD} ("," words{WORD})*
+
+?lyric_char: WORD | LYRIC_COMMA
+word{char}: (char | OPEN char+ CLOSE) -> word
+word_ruby{char}: word{char} "[" ruby_line "]" -> word_ruby
+word_mora{char}: (word{char}|word_ruby{char}) _DOT INTEGER -> word_mora
+word_join{char}: (word{char}|word_ruby{char}) _DOT "+" -> word_join
 OPEN: "("
 CLOSE: ")"
 
 COMMENT: "#" /[^\n]/*
-WORD: /[^#\n\[\]\(\)\.\-\,{}]/
+WORD: /[^#\n\[\]().,{}]|\.(?![\d+])/
+LYRIC_COMMA: /,/
 INTEGER: /\d+/
 
 _NEWLINE: /\n+/
 # one token for a chapter break, its leading newline included, so the grammar stays LALR: split off,
 # the newline is the lookahead for both ending a chapter and continuing it
-_SEP: /\n+-{3,}-*\n*/
+""" + rf"""
+SEP.1: /\n+{CHAPTER_LINE}\n*/
+_DOT: /{SUFFIX_DOT}/
 
 %ignore /[\f\r\xa0]/
 %ignore COMMENT
@@ -94,7 +107,7 @@ class LyricsTransformer(Transformer):
         return word
 
     def start(self, items):
-        return Lyrics(items)
+        return Lyrics(items[::2])
 
 
 parser = Lark(GRAMMAR, start="start", parser="lalr")
@@ -112,6 +125,10 @@ def _unwrap(text: str) -> tuple[str, list[tuple[int, int | None]], list[int]]:
             end = len(text) if end < 0 else end
             line_start = text.rfind("\n", 0, at) + 1
             if not text[line_start:at].strip():
+                while positions and positions[-1] >= line_start:
+                    positions.pop()
+                    channels.pop()
+                    chars.pop()
                 at = end + (end < len(text))
                 continue
             chars.extend(text[at:end])
@@ -152,13 +169,15 @@ def _lyric_offsets(tree: Tree, positions: list[int]) -> Iterator[int]:
         if isinstance(item, Tree):
             if item.data != "ruby_line":
                 yield from _lyric_offsets(item, positions)
-        elif item.type == "WORD":
+        elif item.type in ("WORD", "LYRIC_COMMA"):
             yield positions[item.start_pos]
 
 
 def parse(text: str, merge: bool = True) -> Lyrics:
     """Parse a `.krc` into its model; a malformed file raises `KrcError`."""
     unwrapped, channels, positions = _unwrap(text)
+    if EMPTY_CHAPTER.search(unwrapped):
+        raise KrcError("a chapter separator must follow a lyric line")
     try:
         tree = parser.parse(unwrapped)
     except LarkError as error:
@@ -188,7 +207,11 @@ def parse(text: str, merge: bool = True) -> Lyrics:
         next(line.scan_values(lambda value: hasattr(value, "start_pos"))).start_pos
         for line in tree.find_data("chapter_line")
     ]
-    starts.extend(match.start() + match[0].index("-") for match in re.finditer(r"\n+-{3,}\n*", unwrapped))
+    starts.extend(
+        token.start_pos + token.index("-")
+        for token in tree.children
+        if isinstance(token, Token) and token.type == "SEP"
+    )
     line_numbers = tuple(text.count("\n", 0, positions[start]) for start in sorted(starts))
     lyrics.source = Source(
         text, _canonical(lyrics, dotted=True, simplify=False), line_numbers, tuple(_lyric_offsets(tree, positions))

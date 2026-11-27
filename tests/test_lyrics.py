@@ -94,14 +94,12 @@ def convert(payload=None, error=None, **fields):
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        ("#[]()-,{}@", "＃［］（）－，｛｝＠"),
-        (".", "．"),
-        ("..", "…"),
-        ("...", "…"),
-        ("....", "…"),
-        (".....", "……"),
-        ("..........", "……"),
-        ("a.b..c...d....e.....\n---", "a．b…c…d…e……\n－－－"),
+        ("#[]()-,{}@", "＃［］（）-,｛｝＠"),
+        (".", "."),
+        ("...", "..."),
+        ("a.b..c...d....e.....\n---", "a.b..c...d....e.....\n－－－"),
+        ("One, two, screen-door.", "One, two, screen-door."),
+        ("3.14 and .+", "3．14 and ．+"),
     ],
 )
 def test_plain_text_punctuation_is_safe_for_krc(source, expected):
@@ -112,16 +110,16 @@ def test_plain_text_punctuation_is_safe_for_krc(source, expected):
 
 
 def test_annotation_uses_normalized_plain_text():
-    source = "歌[1]...#"
-    normalized = "歌［1］…＃"
-    annotated = "歌[うた]［1］…＃"
+    source = "歌[1], screen-door...#"
+    normalized = "歌［1］, screen-door...＃"
+    annotated = "歌[うた]［1］, screen-door...＃"
     assert lyrics.build_prompt(source) == f"{lyrics.DEFAULT_PROMPT}\n{normalized}"
     opener = fake_opener(answer(annotated))
     assert lyrics.convert(source, base_url=BASE, api_key=KEY, model="m", opener=opener) == annotated
     body = json.loads(opener.calls[0]["request"].data)
     assert body["messages"][1]["content"] == normalized
     assert lyrics.conversion_error(annotated, source) == ""
-    assert lyrics.conversion_error("歌[うた]［2］…＃", source)
+    assert lyrics.conversion_error("歌[うた]［2］, screen-door...＃", source)
 
 
 def test_a_project_keeps_its_lyrics_beside_it() -> None:
@@ -191,8 +189,8 @@ def test_an_annotated_answer_matches_its_source() -> None:
         ),
         (
             "うた.....を",
-            "うた……が",
-            "Replaced text: source line 1, column 8, expected 'を'; KRC line 1, column 5, got 'が'.",
+            "うた.....が",
+            "Replaced text: source line 1, column 8, expected 'を'; KRC line 1, column 8, got 'が'.",
         ),
         (
             "うた",

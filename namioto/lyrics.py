@@ -32,6 +32,7 @@ from typing import Any
 from namioto import net
 from namioto.i18n import tr
 from namioto.karaoke import KrcError, parse
+from namioto.karaoke.parser import CHAPTER_MARKER, SUFFIX_DOT
 from namioto.utils import write_text
 
 SUFFIX = ".krc"
@@ -70,8 +71,8 @@ DEFAULT_PROMPT = """请为输入的日语歌词添加汉字和汉字重复符号
 现在请对以下歌词进行注音标注："""
 
 _FENCE = re.compile(r"```[^\n]*\n(?P<body>.*?)\n?```", re.DOTALL)
-_DOTS = re.compile(r"\.+")
-_PUNCTUATION = str.maketrans("#[]()-,{}@", "＃［］（）－，｛｝＠")
+_PLAIN_CHAPTER_MARKER = re.compile(rf"^{CHAPTER_MARKER}(?=\r?$)", re.MULTILINE)
+_PUNCTUATION = str.maketrans("#[](){}@", "＃［］（）｛｝＠")
 _MAX_DIAGNOSTIC_LOCATIONS = 3
 
 
@@ -100,11 +101,8 @@ def save(path: str | Path, text: str) -> Path:
 
 def normalize_plain_text(text: str) -> str:
     """Make literal lyric punctuation safe for KRC before adding annotations."""
-    return _DOTS.sub(lambda match: _normalized_dots(match[0]), text).translate(_PUNCTUATION)
-
-
-def _normalized_dots(dots: str) -> str:
-    return "．" if len(dots) == 1 else "…" if len(dots) < 5 else "……"
+    text = re.sub(SUFFIX_DOT, "．", text.translate(_PUNCTUATION))
+    return _PLAIN_CHAPTER_MARKER.sub(lambda match: match[0].replace("-", "－"), text)
 
 
 def build_prompt(lyrics: str, prompt: str = DEFAULT_PROMPT, retry: str = "") -> str:
@@ -166,11 +164,7 @@ def conversion_error(text: str, source: str) -> str:
 
 def _changed_lyrics(source: str, krc: str, expected: str, actual: str, krc_offsets: list[int]) -> str:
     # Keep offsets into the editors' text even when comparison ignores whitespace or KRC syntax.
-    source_offsets = [
-        offset
-        for match in re.finditer(r"\.+|[^\s.]+", source)
-        for offset in range(match.start(), match.start() + len(normalize_plain_text(match[0])))
-    ]
+    source_offsets = [index for index, char in enumerate(source) if not char.isspace()]
     changes = [
         (kind, start, end, found, found_end)
         for kind, start, end, found, found_end in SequenceMatcher(None, expected, actual, autojunk=False).get_opcodes()

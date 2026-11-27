@@ -43,6 +43,12 @@ Each lyric line becomes a display line. Use `---` on its own line to start a
 new chapter. Keep the lyric wording and check readings against the performance.
 Write the initial text and readings first, then [map them to notes](#map-lyrics-to-notes).
 
+Keep ordinary ASCII punctuation in display text, as in `One, two`, `screen-door`
+and `Wait...`. Commas inside ruby brackets separate readings. A dot followed by
+a digit or `+` marks a KRC suffix. Use `．` for a visible dot in that position,
+as in `3．14`. Write visible parentheses as `（Yeah!）`. ASCII parentheses group
+lyric units, as in `(lawn).2`.
+
 Paste the result into **Project lyrics (.krc)**, import it as a `.krc` file,
 or send the text with `lyrics.set` over IPC. For assisted conversion, use
 [Copy prompt or Convert with the API](#add-project-lyrics). The app's

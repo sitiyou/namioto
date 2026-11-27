@@ -139,4 +139,4 @@ def test_flattening_ruby_preserves_channel_ownership():
 
 def test_error_location_refers_to_wrapped_source():
     with pytest.raises(ValueError, match="line 1, column 7"):
-        parse("@1{あ} .")
+        parse("@1{あ} ]")

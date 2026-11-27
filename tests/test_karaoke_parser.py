@@ -49,6 +49,40 @@ def test_a_dot_overrides_the_mora_count():
     assert not word.is_ruby_mora
 
 
+def test_display_punctuation_keeps_text_and_ruby_boundaries():
+    source = "季節[き,せつ], screen-door （Yeah!）..."
+    lyrics = parse(source)
+    line = lyrics.chapters[0].lines[0]
+    displayed = "".join(unit.text for unit in line.units)
+    assert displayed == "季節, screen-door （Yeah!）..."
+    assert ["".join(unit.text for unit in part) for part in line.units[0].ruby.parts] == ["き", "せつ"]
+    assert "".join(source[index] for index in lyrics.source.lyric_offsets) == displayed
+    assert all(unit.natural_mora == 0 for unit in line.units if unit.text in ",-（）.")
+
+
+def test_only_a_whole_marker_line_splits_chapters():
+    lyrics = parse("one\n---next\n  ----  \n# break\ntwo\nend---")
+    assert [["".join(unit.text for unit in line.units) for line in chapter.lines] for chapter in lyrics.chapters] == [
+        ["one", "---next"],
+        ["two", "end---"],
+    ]
+    assert lyrics.source.line_numbers == (0, 1, 2, 4, 5)
+
+
+@pytest.mark.parametrize(
+    "text", ["---\none", "one\n---", "one\n---\n\n---\ntwo", "見[,み]", "見[み,]", "季節[(き,せつ)]"]
+)
+def test_reserved_punctuation_keeps_its_syntax_errors(text):
+    with pytest.raises(ValueError):
+        parse(text)
+
+
+def test_a_dot_before_digits_still_sets_the_note_count():
+    unit, = parse("3.14").chapters[0].lines[0].units
+    assert unit.text == "3"
+    assert unit.override == 14
+
+
 def test_a_comment_runs_to_the_end_of_its_line():
     lyrics = parse("ねえ# comment\nきみ")
     assert [word.text for word in lyrics.chapters[0].lines[0].words] == ["ね", "え"]
@@ -58,6 +92,14 @@ def test_a_comment_runs_to_the_end_of_its_line():
 def test_a_standalone_comment_line_does_not_break_the_chapter():
     lyrics = parse("ねえ\n# コメント\nきみ")
     assert [[word.text for word in line.words] for line in lyrics.chapters[0].lines] == [["ね", "え"], ["き", "み"]]
+
+
+def test_indent_before_a_standalone_comment_stays_out_of_the_lyrics():
+    lyrics = parse("ねえ\n \u3000# first\nきみ\n\u3000# last")
+    assert [[unit.text for unit in line.units] for line in lyrics.chapters[0].lines] == [
+        ["ね", "え"], ["き", "み"],
+    ]
+    assert lyrics.source.line_numbers == (0, 2)
 
 
 def test_a_ruby_with_the_wrong_number_of_parts_is_rejected():
@@ -174,7 +216,10 @@ def test_a_kanji_run_with_a_ruby_is_an_auto_group():
 
 @pytest.mark.parametrize(
     "text",
-    ["泣[な]い.+", "あい.+う.+", "あ(いう).+", "あ字[いう].+", "文字[い,う.+]", "泣[な]、い.+", "あ(hello).+"],
+    [
+        "泣[な]い.+", "あい.+う.+", "あ(いう).+", "あ字[いう].+", "文字[い,う.+]", "泣[な]、い.+",
+        "あ,い.+", "あ(hello).+",
+    ],
 )
 def test_continuations_reuse_one_note_without_changing_natural_mora(text):
     line = parse(text).chapters[0].lines[0]
