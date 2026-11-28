@@ -14,8 +14,6 @@ import unicodedata
 from functools import lru_cache
 from threading import local
 
-from janome.tokenizer import Tokenizer
-
 from namioto.karaoke.sounds import Sound, SoundLine
 
 MERGE_SIZE_SLOPE = 0.5
@@ -74,6 +72,8 @@ def _hiragana(text: str) -> str:
 @lru_cache(maxsize=256)
 def _words(text: str) -> tuple[tuple[int, int, str], ...]:
     if not hasattr(_tokenizers, "tokenizer"):
+        from janome.tokenizer import Tokenizer
+
         _tokenizers.tokenizer = Tokenizer()
     offset = len(text) - len(text.lstrip())
     words = []

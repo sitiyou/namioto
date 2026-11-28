@@ -20,7 +20,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from namioto.karaoke.model import LATIN, Group, KrcError, Line, Lyrics, Unit
-from namioto.karaoke.parser import parse
 from namioto.utils import kana_tokens
 
 SMALL_KANA = frozenset("ャュョァィゥェォゃゅょぁぃぅぇぉゎヮ")
@@ -95,6 +94,8 @@ def natural_sounds(text: str) -> list[SoundLine]:
     """
     if not text.strip():
         return []
+    from namioto.karaoke.parser import parse
+
     return sound_lines(parse(text))
 
 

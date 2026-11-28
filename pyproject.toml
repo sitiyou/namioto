@@ -1,6 +1,6 @@
 [project]
 name = "namioto"
-version = "0.1.1"
+version = "0.1.2"
 description = "A WaveTone-style MIDI editor with spectrum assisted transcription"
 readme = "README.md"
 requires-python = ">=3.14,<3.15"

@@ -8,22 +8,35 @@ mapping, `operations.py` holds the mapping's operations, and `ass` writes the su
 time. The whole package is Qt-free; the names it re-exports are its public surface.
 """
 
-from namioto.karaoke.ass import generate_ass
-from namioto.karaoke.canonical import rebuild
+from importlib import import_module
+from typing import TYPE_CHECKING
+
 from namioto.karaoke.export_settings import ExportSettings
 from namioto.karaoke.model import Chapter, Group, KrcError, Line, Lyrics, Ruby, Unit, Word
 from namioto.karaoke.operations import Drop, Match, Merge, Operation, SoundRef
-from namioto.karaoke.parser import parse
-from namioto.karaoke.sounds import (
-    Container,
-    Sound,
-    SoundLine,
-    natural_sounds,
-    natural_tokens,
-    split_tokens,
-)
+from namioto.karaoke.sounds import Container, Sound, SoundLine, natural_sounds, natural_tokens, split_tokens
 from namioto.karaoke.transforms import flatten_ruby, merge_words
-from namioto.karaoke.writer import dumps
+
+if TYPE_CHECKING:
+    from namioto.karaoke.ass import generate_ass
+    from namioto.karaoke.canonical import rebuild
+    from namioto.karaoke.parser import parse
+    from namioto.karaoke.writer import dumps
+
+
+def __getattr__(name):
+    # Reading sound data or inspecting the package does not require a KRC parser.
+    modules = {"generate_ass": "ass", "rebuild": "canonical", "parse": "parser", "dumps": "writer"}
+    if name not in modules:
+        raise AttributeError(name)
+    value = getattr(import_module(f".{modules[name]}", __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))
+
 
 __all__ = [
     "ExportSettings",
