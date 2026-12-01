@@ -263,18 +263,29 @@ These illustrate request, success, error and pushed-event shapes. Watchers recei
 without polling. Python integrations can use `namioto.ipc.Client`; query `methods` for the
 running editor's methods and parameters.
 
-For timing a vocal by remote control, load the separated voice and set the project KRC.
-Start a measurement with `namioto-ctl analysis.align model=yohane channel=0`, then poll
-`namioto-ctl analysis.alignment job=ID` on the same instance. The editor keeps the latest 32 GAME and lyric-alignment jobs in memory, keyed
-by job ID, until remote control stops. Each alignment records its audio path,
-file stamp, channel and lyric signature. A completed job
-returns one row per lyric line on the selected channel, with start/end pairs in seconds,
-scores and onset uncertainty bounds per natural sound. A failed job includes the error.
-Existing sound divisions in the KRC are preserved in these rows. The caller can inspect
-this evidence before editing notes. For the underlying piano-roll
-data, `namioto-ctl spectrum.frames start=16.25 count=24` returns up to 256 consecutive frames.
-Rows begin at the returned audio time, are spaced by `step` seconds and start at MIDI
-`first_pitch`. Gain, contrast and visual latency do not affect these amplitudes.
+### Measure a vocal over IPC
+
+Load the separated voice and set the project KRC. Start a measurement with
+`namioto-ctl analysis.align model=yohane channel=0`, then poll
+`namioto-ctl analysis.alignment job=ID` on the same instance. The editor keeps the latest
+32 GAME and lyric-alignment jobs in memory, keyed by job ID, until remote control stops.
+Each alignment records its audio path, file stamp, channel and lyric signature. A completed
+job returns one row per lyric line on the selected channel, with start/end pairs in seconds,
+scores and onset uncertainty bounds per Sound. A failed job includes the error.
+
+`analysis.align` measures the active KRC as written and leaves its note mapping intact.
+Explicit suffixes can mark boundaries inside Latin words. For example, `(hel).1(lo).0`
+returns spans for `hel` and `lo`, including the part marked `.0`. The editor's
+[**Rebuild mapping**](lyrics.md#align-against-a-vocal) strips those marks first and
+measures `hello` as one Sound before assigning it to MIDI notes. Both paths align
+the same five letters in this example.
+
+### Inspect the spectrum, melody and tempo
+
+For the underlying piano-roll data, `namioto-ctl spectrum.frames start=16.25 count=24`
+returns up to 256 consecutive frames. Rows begin at the returned audio time, are spaced by
+`step` seconds and start at MIDI `first_pitch`. Gain, contrast and visual latency do not
+affect these amplitudes.
 
 For melody evidence, start `analysis.transcribe size=large language=ja` on the current
 vocal. Poll `analysis.transcription job=ID` for GAME's raw note list (onset and offset in

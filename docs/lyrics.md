@@ -69,9 +69,11 @@ project are not modified; import them explicitly if needed.
 
 ## Map lyrics to notes
 
-Lyrics follow the KRC's `.N` counts and shared-sound groups. Each channel consumes its own
-notes in order. Editing text or notes does not automatically run alignment or rebuild the
-mapping; inserting or deleting a note can shift subsequent lyrics.
+The editor and export read the KRC mapping. Each channel consumes its own notes in
+order according to the `.N` counts, parentheses and `.+` continuations. In `(かな).1`,
+`か` and `な` each get half of one note. In `か.0な`, `か` takes no note.
+Inserting or deleting a note can shift the mapping of later lyrics. Use
+**Rebuild mapping** to recalculate it from the vocal.
 
 The lyrics strip uses separate channel lanes above the roll. Green blocks sit on mapped
 notes; red marks doubtful mapping; grey labels with no block consume no notes. Unmatched
@@ -101,21 +103,28 @@ Incomplete mappings can be saved and edited, but cannot be exported as subtitles
 ## Align against a vocal
 
 Use a separated singing voice for alignment. With lyrics, notes and audio loaded,
-open the alignment dialog with the clock button. **Rebuild mapping** uses the vocal
-to replace the selected channel's KRC mapping against its existing notes.
+open the alignment dialog with the clock button. **Rebuild mapping** runs three steps
+for the selected channel:
 
-Successful mapping updates KRC in one undo step without automatically saving the project.
-Other channels retain their mapping and alignment evidence. Low-confidence results are marked
-for review; the raw timing overlay lets you inspect evidence without changing it.
+1. Remove the old NOTE counts (`.N`), continuations (`.+`) and mapping groups
+   (parentheses) before deriving the Sounds. Keep the lyric text and its ruby readings.
+   For example, `(かな).1` and `か.0な` both yield the two Sounds `か` and `な`.
+   An English word such as `(hel).1(lo).0` becomes a single Sound, `hello`.
+2. Measure where the Sounds fall in the vocal. MMS and Yohane both align individual
+   romanized characters and then combine their times into spans for the Sounds from step 1.
+3. Assign the measured Sounds to the existing MIDI notes and write a new KRC mapping.
 
-Model, device and chunking choices are remembered. Each run reads the current lyrics with
-their NOTE counts and mapping groups removed, finds the sounds in the audio, and assigns them
-to the current MIDI notes using the measured times. Only the model's pass over the audio is
-cached. Evidence is saved in the `.nto` alongside notes and lyrics.
+The new mapping is one undo step. Save the project to keep the mapping and its timing
+evidence. On lines shared with another channel, the editor may simplify that channel's
+KRC syntax while preserving its note assignments. Use the raw timing overlay to inspect
+the measurements and review low-confidence results. The editor remembers the model,
+device and chunking settings and caches the model's pass over the audio.
 
 ![Alignment setup for the selected channel](alignment.png)
 
-For token-window input and headless alignment, see [CLI alignment](cli.md#align-a-vocal).
+To measure the current KRC's Sound divisions without rebuilding the mapping, use
+[`analysis.align` over IPC](cli.md#measure-a-vocal-over-ipc).
+For explicit token windows, use [headless alignment](cli.md#align-a-vocal).
 
 ## Assign lyric channels
 

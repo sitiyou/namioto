@@ -1,19 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Forced alignment of known lyrics against a separated vocal: CTC posteriors + Viterbi.
 
-The core is FA-Kara's (MIT, see NOTICE): a line's tokens are forced onto the frames of a wav2vec2
-CTC model, and each token gets the span of frames it won. The model never recognises anything, it
-only says where the tokens it is given fall, and it arrives as a converted ONNX graph, so torch and
-torchaudio stay out of the program. Two models can be exported: `mms` (Meta's MMS forced-alignment
-checkpoint) and `yohane` (`NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn`). Both read a romanised
-lyrics; `namioto.utils.kana_tokens` turns a `.krc` line's kana into those tokens.
+The core is from FA-Kara (MIT, see NOTICE). The wav2vec2 CTC model takes audio and scores
+character labels per frame. The aligner uses those scores to place a supplied romanized lyric
+sequence on the frames. The ONNX checkpoints are `mms` (Meta's MMS forced-alignment checkpoint)
+and `yohane` (`NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn`).
 
-The alignment itself is a numpy port of torchaudio's `forced_align`/`merge_tokens` (BSD-2-Clause,
-see NOTICE). A line's tokens are flattened into their characters, each character is one CTC target,
-and a target's frames are merged into its span; the spans are grouped back into one per token. Only
-a token's start is worth reading: a CTC target's end is the next target's onset, so the last one
-before a rest reaches into the rest. The UI applies a model-specific onset calibration after this
-acoustic alignment, because the CTC start and the musical MIDI onset are different events.
+The alignment is a NumPy port of torchaudio's `forced_align`/`merge_tokens` (BSD-2-Clause, see NOTICE).
+Each romanized character is one CTC target. The aligner groups the character spans back into one
+span per Sound using the token boundaries supplied by the caller. The UI applies model-specific
+onset calibration to estimate the musical MIDI onset from the acoustic alignment.
 
 A `Segment` gives the CTC search its lyric tokens and time window. The Align UI currently supplies
 one whole-song segment: KRC lines have no timestamps, so the UI has no independent line windows to

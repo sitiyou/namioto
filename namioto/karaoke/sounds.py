@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The natural Sounds of a `.krc`: one pronunciation atom each, before any mapping is read.
 
-A Sound is what the lyrics are actually sung as: one kana, or a kana with the small kana riding it,
-a long vowel or sokuon of its own, one run of Latin letters, one digit. Punctuation and whitespace
-carry no Sound. The input `.N` and the input `(...)` are ignored here - they say how the file was
-mapped to notes, not how it reads - so a `(しょう)` reads `しょ`, `う` and a `(しょ)` reads `しょ`.
-`.+` also leaves the natural stream unchanged; `note_groups` reads the literal mapping separately.
+A Sound is a pronunciation unit: one kana with any attached small kana, a long vowel or sokuon
+of its own, one run of Latin letters, or one digit. Punctuation and whitespace carry no Sound.
+Parentheses alone leave the pronunciation units intact: `(しょう)` reads as `しょ` and `う`.
+An explicit `.N` or `.+` can mark a boundary inside a Latin run. For example, `(hel).1(lo).0`
+yields `hel` and `lo`. The editor's Rebuild mapping calls `without_note_mapping` first and reads
+`hello` as one Sound. `note_groups` resolves the Sound-to-NOTE mapping from the supplied KRC.
 
 Each Sound keeps the minimal writable container it came from - a run of the line's top-level units,
 or one part of a ruby - and the range of source characters it covers there, so a later pass can write
@@ -87,10 +88,10 @@ class SoundLine:
 
 
 def natural_sounds(text: str) -> list[SoundLine]:
-    """Every line of a `.krc` as its natural Sounds, with the input `.N` and groups ignored.
+    """Read each KRC line as Sounds, respecting explicit boundaries within Latin runs.
 
-    A kanji with no ruby has no reading to align, so it raises `KrcError`: the file cannot be
-    normalised into Sounds. Empty lyrics have no lines and no Sounds.
+    Call `without_note_mapping` first when rebuilding the NOTE mapping from the vocal.
+    A kanji with no ruby raises `KrcError`. Empty lyrics yield no lines.
     """
     if not text.strip():
         return []
