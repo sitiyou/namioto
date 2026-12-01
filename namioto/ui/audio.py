@@ -324,9 +324,9 @@ def open_player(
 ) -> tuple[NotePlayer, str]:
     """An external MIDI player, or a silent player when no MIDI output is available."""
     try:
-        import rtmidi
+        from supriya_midi import MidiOut
 
-        port = rtmidi.MidiOut()
+        port = MidiOut()
         index = find_port(port.get_ports(), port_name)
         if index is not None:
             port.open_port(index)

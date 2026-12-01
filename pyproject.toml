@@ -25,7 +25,7 @@ dependencies = [
 cpu = ["onnxruntime>=1.20"]
 cuda = ["onnxruntime-gpu>=1.20"]
 webgpu = ["onnxruntime>=1.24.4", "onnxruntime-ep-webgpu"]
-midi = ["python-rtmidi>=1.5.8"]
+midi = ["supriya-midi==26.10b4"]
 
 [project.scripts]
 namioto = "namioto.ui.app:main"

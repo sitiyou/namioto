@@ -13,7 +13,10 @@ uv run namioto
 ```
 
 Choose `--extra cuda` or `--extra webgpu` instead if needed; see [devices](cli.md#devices-and-models).
-Add `--extra midi` to enable note playback through an external MIDI synthesiser.
+For MIDI note playback, add `--extra midi` to install `supriya-midi`, then start
+a compatible software synthesiser such as TiMidity or FluidSynth. The Linux
+wheel for `supriya-midi` uses the system ALSA runtime. Recording playback is
+available without MIDI.
 The native audio extension is built with meson-python and pybind11. Build isolation is disabled
 for this package, so the development group provides its build tools. Editing native sources
 rebuilds the extension on the next import.

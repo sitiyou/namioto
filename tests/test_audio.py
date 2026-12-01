@@ -147,9 +147,9 @@ def test_the_external_synth_is_preferred_when_one_is_listening() -> None:
     assert name == "TiMidity:Fake TiMidity port 0 128:0"  # the port the suite is given instead of a real one
 
 
-@pytest.mark.parametrize("unavailable", ["no_ports", "backend_error", "open_error"])
+@pytest.mark.parametrize("unavailable", ["no_package", "no_ports", "backend_error", "open_error"])
 def test_without_midi_output_playback_and_preview_stay_silent(monkeypatch, unavailable) -> None:
-    fake_midi = types.ModuleType("rtmidi")
+    fake_midi = types.ModuleType("supriya_midi")
 
     class NoPorts:
         def get_ports(self) -> list[str]:
@@ -161,7 +161,7 @@ def test_without_midi_output_playback_and_preview_stay_silent(monkeypatch, unava
             raise RuntimeError("Port unavailable")
 
     fake_midi.MidiOut = NoPorts
-    monkeypatch.setitem(sys.modules, "rtmidi", fake_midi)
+    monkeypatch.setitem(sys.modules, "supriya_midi", None if unavailable == "no_package" else fake_midi)
 
     player, name = open_player()
     assert isinstance(player, SilentPlayer)

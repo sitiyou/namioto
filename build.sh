@@ -60,6 +60,7 @@ build_app() {
     uv sync --locked --extra cpu --extra midi --no-editable --reinstall-package namioto
     freeze namioto namioto.ui.app \
         --windowed \
+        --copy-metadata supriya-midi \
         --collect-data qtawesome \
         --collect-all janome
 }
