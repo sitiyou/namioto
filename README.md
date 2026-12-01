@@ -15,57 +15,20 @@ notes against what you hear and see.
 - Save lyrics and notes together in an editable `.nto` project.
 - Run analysis and exports from the command line, or control a running editor remotely.
 
-## Feature previews
-
-### Transcribe against the spectrum
-
-The editor above shows a vocal's pitch spectrum, editable MIDI notes and the channel sidebar.
-Slow playback down, adjust the grid, and check notes against the recording.
-
-### Map lyrics onto notes
-
-Readings appear on notes, while the lyrics strip shows how sounds share or consume note slots.
-Edit the mapping directly, with each gesture kept as one undo step.
-
-![Lyrics mapped to vocal notes](docs/lyrics-mapping.png)
-
-### Extract notes and align lyrics
-
-GAME offers automatic singing-voice transcription; alignment helps map known lyrics against a
-separated vocal. These previews show the setup dialogs, not completed inference runs.
-
-| Singing-voice transcription | Lyrics alignment |
-| --- | --- |
-| ![GAME transcription options](docs/transcription.png) | ![Lyrics alignment options](docs/alignment.png) |
-
-### Export timed subtitles
-
-Export one ASS event for each timed lyric line. The editable project keeps the underlying note mapping and readings.
-See the [lyrics guide](docs/lyrics.md#export-lyrics-and-subtitles) for editing and export.
-
 ## Install and launch
 
-You need [uv](https://docs.astral.sh/uv/), Python 3.14, and a C++17 compiler.
-Follow the [source setup guide](docs/development.md#source-setup) for native prerequisites. From the checkout, run:
+Download the Linux AppImage or Windows ZIP from [GitHub Releases](https://github.com/sitiyou/namioto/releases).
+For an editable source install, follow the [native prerequisites](docs/development.md#source-setup)
+and run from the checkout:
 
-```bash
-uv sync --extra cpu
-uv run namioto
+```sh
+uv sync --locked --extra cpu
+uv run --no-sync namioto
 ```
 
-To open a recording or an existing project directly:
-
-```bash
-uv run namioto song.mp3
-uv run namioto song.nto
-```
-
-The CPU setup is the simplest starting point. Some analysis tasks download models on first
-use and need an internet connection. See [analysis devices and models](docs/cli.md#devices-and-models)
-for GPU options.
-
-**To hear MIDI notes**, run an external software MIDI synthesiser such as TiMidity or
-FluidSynth. Without a recognised synth, notes are silent; recording playback still works.
+Pass the path to a recording or a saved `.nto` to open it at launch. If you want
+MIDI note playback, add the [MIDI dependency and an external synthesiser](docs/development.md#source-setup).
+[Analysis devices and models](docs/cli.md#devices-and-models)
 
 ## Your first transcription
 

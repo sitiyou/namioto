@@ -1,6 +1,7 @@
 # 歌词 Sound ↔ MIDI NOTE 映射规范
 
 > **设计记录。** 本文保留歌词映射重构时的术语、约束和算法推导。
+> 当前可用的 KRC 语法、分轨、编辑和导出流程见 [歌词指南](docs/lyrics.md)。
 > 本文的 edit/read-only 模式是当时的设计。现行界面和 IPC 使用各自的入口，
 > 行为见 [重建映射](docs/lyrics.md#align-against-a-vocal)与 [IPC 声学测量](docs/cli.md#measure-a-vocal-over-ipc)。
 

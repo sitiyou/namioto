@@ -3,8 +3,8 @@
 ## Reverse-engineering basis
 
 The reference is WaveTone 2.73's `data/awlib.dll`, SHA-256
-`a40749620a0a31c75a3df9ae5aff0d51b3b9f2fe29739b1f3c1e5ce38014a8b2`, opened and analyzed in
-`/home/quy/ghidra-cli-projects/awlib.rep` with Ghidra. The relevant exported routine is
+`a40749620a0a31c75a3df9ae5aff0d51b3b9f2fe29739b1f3c1e5ce38014a8b2`. The exported routine
+analyzed with Ghidra is
 `dfttempo_awd` at `0x1000b9b0` (2,205 bytes). Ghidra's decompilation shows:
 
 - A 4096-entry sine/cosine lookup table, with a 12-bit wrapped phase index.
@@ -35,7 +35,3 @@ that WaveTone's caller constructs this exact envelope. Mono conversion and input
 affect the result. Those are remaining compatibility questions, distinct from the DFT scoring
 logic now reproduced here.
 
-On `/home/quy/Music/nicokara/ideal/vocal.wav`, the former 0.5 second-harmonic weighting selected
-189 BPM. Equal weighting selects 126 BPM, consistent with WaveTone's displayed result. On the
-current envelope, the equal-weight coarse scores are approximately 95.0 at 126 BPM and 53.5 at
-189 BPM.

@@ -4,40 +4,41 @@
 
 ## Source setup
 
-Install uv, Python 3.14 and a C++17 compiler. Development and CI both read
-Python 3.14 from `.python-version`. From the repository root, run
+Install uv, CPython 3.14 and a C++17 compiler. On Windows, use the MSVC tools.
+The Linux CI setup includes the ALSA runtime and Qt platform libraries.
+[Linux CI package list](../.github/workflows/ci.yml)
 
-```bash
+From the repository root:
+
+```sh
 uv sync --locked --extra cpu
-uv run namioto
+uv run --no-sync namioto
 ```
 
-Choose `--extra cuda` or `--extra webgpu` instead if needed; see [devices](cli.md#devices-and-models).
+Select `--extra cuda` or `--extra webgpu` for a [different analysis backend](cli.md#devices-and-models).
 For MIDI note playback, add `--extra midi` to install `supriya-midi`, then start
 a compatible software synthesiser such as TiMidity or FluidSynth. The Linux
 wheel for `supriya-midi` uses the system ALSA runtime. Recording playback is
 available without MIDI.
-The native audio extension is built with meson-python and pybind11. Build isolation is disabled
-for this package, so the development group provides its build tools. Editing native sources
-rebuilds the extension on the next import.
+
+The editable package builds the native audio extension with meson-python
+and pybind11. The development group supplies this package's build tools.
+Editing native sources rebuilds the extension on the next import.
 
 ## Tests and lint
 
-```bash
-uv run pytest
-uv run pytest -m slow
-uv run pytest -m ''
-uvx ruff check namioto tests
-uvx ruff format namioto tests
-uv run scripts/bench_spectrum.py
+```sh
+uvx ruff check namioto tests scripts/package_release.py
+uv run --no-sync pytest
 ```
 
-The lyric pixel-rendering test requires Noto CJK fonts (`fonts-noto-cjk` on Ubuntu) and uses
-Noto Sans CJK JP explicitly so glyph rendering does not depend on the desktop's default font.
+The default suite excludes slow beat-tracker tests. Use `pytest -m slow` for
+only those cases or `pytest -m ''` for the full suite. Tests use offscreen Qt,
+isolated settings and fake MIDI output. See [the shared test fixtures](../tests/conftest.py)
+and [Qt tests](../tests/ui/). Install Noto Sans CJK JP for the glyph render test
+(`fonts-noto-cjk` on Ubuntu).
 
-The default test run excludes slow beat-tracker tests. Tests must not require a display,
-a synthesiser or an audio device. See `tests/conftest.py` and `tests/test_ui.py`
-for the enforced boundaries.
+Use `uv run --no-sync scripts/bench_spectrum.py` to benchmark spectrum analysis.
 
 ## Packaging
 
@@ -125,7 +126,4 @@ The [Namioto karaoke skill](../skills/namioto-nicokara/SKILL.md) lives under `sk
 | `audio/`, `vendor/`, `meson.build` | Native audio backend and vendored dependencies |
 | `tests/`, `scripts/` | Tests and developer tools |
 
-Read module docstrings before changes. Keep Qt imports under `namioto/ui/`; core analysis,
-project, MIDI and lyrics modules must remain usable without Qt. Note editing uses beats
-internally; project files and MIDI use seconds. Keep conversions at the piano-roll boundary,
-and keep each user gesture as one undo step.
+[Lyric mapping design record](../LYRIC_MORA_SPEC.md) · [WaveTone tempo estimator](wavetone-bpm.md)

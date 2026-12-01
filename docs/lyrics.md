@@ -47,9 +47,8 @@ Keep ordinary ASCII punctuation in display text, as in `One, two`, `screen-door`
 and `Wait...`. Commas inside ruby brackets separate readings. A dot followed by
 a digit or `+` marks a KRC suffix. Use `．` for a visible dot in that position,
 as in `3．14`. Write visible parentheses as `（Yeah!）`. ASCII parentheses group
-lyric units, as in `(lawn).2`. These literal ASCII commas, hyphens and periods
-require the parser update after v0.1.1. For projects shared with v0.1.1,
-use display forms such as `，`, `‐` and `．` in those positions.
+lyric units, as in `(lawn).2`. For projects shared with v0.1.1, use display forms such as `，`, `‐`
+and `．` for literal commas, hyphens and periods.
 
 Paste the result into **Project lyrics (.krc)**, import it as a `.krc` file,
 or send the text with `lyrics.set` over IPC. For assisted conversion, use

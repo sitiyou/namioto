@@ -2,8 +2,8 @@
 
 [README](../README.md) · [Editor guide](usage.md) · [Lyrics](lyrics.md)
 
-Examples below use a configured Namioto checkout. [Source setup](development.md#source-setup) `namioto-cli` runs tasks without a GUI; `namioto-ctl`
-controls an already running editor.
+`namioto-cli` runs headless tasks. `namioto-ctl` controls a running editor.
+The examples use a configured checkout. [Source setup](development.md#source-setup)
 
 ```bash
 uv run namioto-cli --help
@@ -70,8 +70,9 @@ uv sync --extra cuda
 uv sync --extra webgpu
 ```
 
-CUDA requires the GPU runtime, CUDA 12 and cuDNN 9. WebGPU uses Vulkan with the CPU runtime
-and a provider plugin. CPU and CUDA builds conflict: select one, not both. The editor's
+CUDA uses the `onnxruntime-gpu` package and its matching CUDA and cuDNN libraries.
+WebGPU uses `onnxruntime` with a provider plugin. Select a single backend per environment.
+The editor's
 Settings → Devices chooses the GPU backend, with **Automatic** selecting the first available
 backend. For analysis, the default device is `auto` in the editor, CLI and IPC. Both `auto`
 and `gpu` use the configured GPU backend when available and fall back to CPU. Select `cpu`
