@@ -30,6 +30,35 @@ def wire(note):
     return {"id": note.id, "pitch": note.pitch, "start": note.start, "duration": note.end - note.start}
 
 
+_SECONDS_FIELDS = {
+    "start",
+    "end",
+    "duration",
+    "cell_seconds",
+    "times",
+    "onset_bounds",
+    "raw",
+    "snapped",
+    "finer_grid",
+    "harmonic_drop",
+    "peak_at",
+}
+
+
+def review_times(value, field=""):
+    """Format phrase evidence on the wire, keeping model jobs and edit inputs at full precision."""
+    if isinstance(value, dict):
+        return {key: review_times(item, key) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [review_times(item, field) for item in value]
+    if isinstance(value, float):
+        if field.endswith("_ms"):
+            return round(value)
+        if field in _SECONDS_FIELDS:
+            return round(value, 3)
+    return value
+
+
 class Phrase:
     def __init__(self, window, line, channel):
         self.window = window
@@ -143,9 +172,6 @@ class Phrase:
         if game:
             grid = bridge.transcription_grid({"job": game["job"], "cells": cells, "estimate_phase": estimate_phase})
 
-            def section(rows):
-                return [n for n in rows if n["onset"] < end and n["offset"] > start]
-
             quantization = [
                 row
                 for row in grid["quantization"]
@@ -159,8 +185,6 @@ class Phrase:
             result["game"] = {
                 "job": game["job"],
                 "offset_ms": grid["offset_ms"],
-                "raw": section(game["notes"]),
-                "quantized": section(grid["notes"]),
                 "quantization": quantization,
             }
             if estimate_phase:
@@ -169,6 +193,8 @@ class Phrase:
             result["missing"].append("game")
         if include_summary:
             self._add_signal_summary(result, quantization, notes, start, end)
+        result = review_times(result)
+        # Sampled arrays carry exact frame spacing and continuation positions for paging.
         if _flag(params, "spectrum"):
             image = self.window.view.spectrum
             if image is None:
@@ -278,19 +304,34 @@ class Phrase:
         text = self.text if runs == self.runs else rebuild(self.text, plan, line_indices=[self.line])
         part = split(text)[self.channel]
         arriving = []
+        roll_notes = []
+        original = {n.id: n for n in view.notes() if n.id in self.owned}
         next_id = view.document.next_id
         for entry in entries:
             pitch, start, duration, channel = bridge._note_spec(entry)
-            if channel not in (None, self.channel) or view.to_beats(duration) < MIN_DURATION - 1e-9:
-                raise IpcError("bad_params", "Invalid note channel or duration below editor minimum")
+            beat_start = view.to_beats(start)
+            beat_duration = view.to_beats(duration)
             if "id" in entry:
                 key = _whole(entry, "id", low=1)
-                if key not in self.owned:
+                if key not in original:
                     raise IpcError("bad_params", "Note ID belongs outside this phrase")
+                # Echoing a reviewed field keeps that coordinate exactly as stored in beats.
+                note = original[key]
+                exact_start = view.to_seconds(note.start)
+                exact_duration = view.to_seconds(note.end) - exact_start
+                if start in (round(exact_start, 3), exact_start):
+                    beat_start = note.start
+                if duration in (round(exact_duration, 3), exact_duration):
+                    beat_duration = note.duration
             else:
                 key = next_id
                 next_id += 1
-            arriving.append(TimedNote(start, start + duration, pitch, key))
+            if channel not in (None, self.channel) or beat_duration < MIN_DURATION - 1e-9:
+                raise IpcError("bad_params", "Invalid note channel or duration below editor minimum")
+            roll_notes.append((pitch, beat_start, beat_duration, self.channel, key))
+            arriving.append(
+                TimedNote(view.to_seconds(beat_start), view.to_seconds(beat_start + beat_duration), pitch, key)
+            )
         keys = [n.id for n in arriving]
         if len(set(keys)) != len(keys) or arriving != sorted(arriving):
             raise IpcError("bad_params", "Notes must be ordered with unique IDs")
@@ -311,13 +352,7 @@ class Phrase:
             with bridge.group_changes(), view.lyric_edit(i18n.tr("Edit lyrics")):
                 if not self.window._on_lyrics_saved(text):
                     raise IpcError("failed", "Could not apply the mapping")
-                view.set_notes(
-                    carry
-                    + [
-                        (n.pitch, view.to_beats(n.start), view.to_beats(n.end - n.start), self.channel, n.id)
-                        for n in arriving
-                    ]
-                )
+                view.set_notes(carry + roll_notes)
         return {
             "preview": preview,
             "before": {"notes": old, "mapping": self.mapping()},

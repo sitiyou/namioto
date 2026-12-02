@@ -325,11 +325,16 @@ The line index counts displayed KRC lines from zero across chapters. The result
 includes the line's notes in seconds, stable note IDs, KRC mapping groups and the
 readings of the surrounding sounds. `context` defaults to one sound on either
 side in the same voice. Context note IDs resolve through `context_notes`.
+Phrase review times use seconds rounded to the nearest millisecond. Fields
+ending in `_ms` use whole milliseconds.
 
 The result uses the latest completed GAME job for the recording and the latest
-matching MMS and Yohane jobs for that channel's lyrics. It returns both GAME
-note lists and matching `game.quantization` rows over the phrase window, the
-grid offsets, and the model times, scores and onset bounds for each sound.
+matching MMS and Yohane jobs for that channel's lyrics. Each `game.quantization`
+row gives the pitch and the raw and snapped onset and offset for one note.
+A null `quantized_index` identifies a dropped note. Scripts that previously read
+`game.raw` or `game.quantized` can read these rows for the phrase, or request the
+full note lists with `analysis.transcription` and `analysis.transcription_grid`.
+Each sound includes the model times, scores and onset bounds.
 The default GAME grid has two cells per beat (eighth notes) and uses the
 estimated phase. Pass `estimate_phase=false` to review the confirmed editor
 grid. `game.offset_ms` reports the offset used. Missing evidence is listed
@@ -363,7 +368,8 @@ localize possible weak consonants and check the passage in context.
 Request `spectrum=true` for the editor's note bands or `rms=true` for 20 ms
 linear RMS values per source audio channel. These optional arrays have at most
 256 frames each. For a longer interval, request the next page using that
-array's `next_start` and the same end time.
+array's `next_start` and the same end time. Sampled arrays retain the exact
+start, frame spacing and continuation time for this purpose.
 
 To review a mapping change, pass the line's `revision`, its ordered `notes` and
 its `mapping` to `document.apply_phrase`. The default is a read-only preview
@@ -391,6 +397,8 @@ client.request("document.apply_phrase", {**edit, "preview": False})
 ```
 
 Keep the ID when revising an existing note and omit it for a new note.
+Echoing the displayed start or duration preserves that field's original
+timing in the editor. The edit preview reports the resolved values at full precision.
 Groups cover the selected voice's sound indices in order. A group with zero
 slots consumes no note, multiple sounds with one slot share a note, and one
 sound with multiple slots consumes consecutive notes. An edit that changes

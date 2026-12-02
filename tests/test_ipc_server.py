@@ -958,6 +958,40 @@ def test_phrase_edit_preview_commit_undo_and_stale_revision(qt_app, window, endp
     assert request("analysis.phrase", line=0, context=0)["mapping"] == after["mapping"]
 
 
+def test_phrase_review_roundtrip_preserves_untouched_timing(qt_app, window, endpoint):
+    call(qt_app, endpoint, "transport.set_bpm", {"bpm": 120})
+    call(qt_app, endpoint, "lyrics.set", {"text": "あいう"})
+    call(
+        qt_app,
+        endpoint,
+        "document.add_notes",
+        {
+            "notes": [
+                {"start": 0.123456, "duration": 0.03125, "pitch": 60},  # editor minimum rounds down
+                {"start": 1.234567, "duration": 0.246789, "pitch": 62},
+                {"start": 2.345678, "duration": 0.357891, "pitch": 64},
+            ]
+        },
+    )
+    row = call(qt_app, endpoint, "analysis.phrase", {"line": 0})
+    assert [(n["start"], n["duration"]) for n in row["notes"]] == [(0.123, 0.031), (1.235, 0.247), (2.346, 0.358)]
+    payload = {key: row[key] for key in ("line", "revision", "notes", "mapping")}
+    depth = window.view.undo_stack.index()
+    before = window._target_notes()
+    result = call(qt_app, endpoint, "document.apply_phrase", dict(payload, preview=False))
+    assert result["before"] == result["after"]
+    assert window.view.undo_stack.index() == depth
+    assert call(qt_app, endpoint, "analysis.phrase", {"line": 0})["revision"] == row["revision"]
+
+    row["notes"][1]["duration"] = 0.3
+    row["notes"][2]["start"] = 2.5
+    call(qt_app, endpoint, "document.apply_phrase", dict(payload, preview=False))
+    after = window._target_notes()
+    assert after[0] == before[0]
+    assert after[1][:2] == (before[1][0], before[1][0] + 0.3)
+    assert after[2][:2] == (2.5, 2.5 + 0.357891)
+
+
 def test_phrase_joins_both_alignments_and_reuses_game(qt_app, window, endpoint, monkeypatch):
     from namioto.ui.align_dialog import Aligner
 
@@ -965,8 +999,9 @@ def test_phrase_joins_both_alignments_and_reuses_game(qt_app, window, endpoint, 
     call(qt_app, endpoint, "lyrics.set", {"text": "あ@1{い}う\nえ"})
 
     def emit(worker):
-        times = [[(t, t + 0.25)] for t in (1, 2, 3)]
-        worker.aligned.emit((times, worker.model, [], [], [[0.9]] * 3, [[None]] * 3))
+        times = [[(t + 0.000123, t + 0.250678)] for t in (1, 2, 3)]
+        bounds = [[(0.999456, 1.012789)], [None], [None]]
+        worker.aligned.emit((times, worker.model, [], [], [[0.912345]] * 3, bounds))
 
     monkeypatch.setattr(Aligner, "load", emit)
     jobs = {}
@@ -977,12 +1012,21 @@ def test_phrase_joins_both_alignments_and_reuses_game(qt_app, window, endpoint, 
             if call(qt_app, endpoint, "analysis.alignment", {"job": job})["status"] == "complete":
                 break
     assert call(qt_app, endpoint, "analysis.alignment", {"job": jobs["mms"]})["model"] == "mms"
-    raw = [{"onset": 0.99, "offset": 1.24, "pitch": 64}]
+    raw = [{"onset": 0.990456, "offset": 1.240789, "pitch": 64}]
     window._bridge._remember_job(
         {"job": "raw", "audio": "voice.wav", "status": "complete", "notes": raw, "kind": "game"}
     )
     row = call(qt_app, endpoint, "analysis.phrase", {"line": 0})
-    assert row["alignment_jobs"] == jobs and row["game"]["raw"] == raw
+    assert row["alignment_jobs"] == jobs
+    assert set(row["game"]) == {"job", "offset_ms", "quantization"}
+    (detail,) = row["game"]["quantization"]
+    assert (detail["onset"]["raw"], detail["offset"]["raw"]) == (0.99, 1.241)
+    assert isinstance(detail["offset"]["shift_ms"], int)
+    assert call(qt_app, endpoint, "analysis.transcription", {"job": "raw"})["notes"] == raw
+    first = row["sounds"][0]["alignment"]["mms"]
+    assert first == {"times": [1.0, 1.251], "scores": 0.912345, "onset_bounds": [0.999, 1.013]}
+    full = call(qt_app, endpoint, "analysis.alignment", {"job": jobs["mms"]})
+    assert full["times"][0][0] == [1.000123, 1.250678]
     assert row["grid"]["cells"] == 2 and row["grid"]["cell_seconds"] == 0.25
     assert [(s["reading"], s["alignment"]["mms"]["times"][0]) for s in row["sounds"]] == [
         ("あ", 1),
