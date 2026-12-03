@@ -15,8 +15,9 @@ timing, use [the interchange workflow](references/import-midi-krc.md).
    [Project preparation](references/timing-from-audio.md#from-recording-to-saved-project)
 2. **Draft the notes.** Keep raw and grid-quantized GAME results. Place **both NOTE
    starts and ends** on the confirmed eighth-note grid by default (`cells=2`).
-   Before using a finer or off-grid boundary, identify the attack, pitch step or
-   rest that the eighth-note version loses. Map the lyrics to the resulting notes.
+   Sixteenth notes (`cells=4`) are valid even for a single pickup or release.
+   Choose finer or off-grid timing by listening to the whole phrase. Map the
+   lyrics to the resulting notes.
    [Grid fit](references/timing-from-audio.md#check-the-eighth-note-grid)
 3. **Review the mapping.** For Japanese vocals, compare MMS or Yohane onset
    estimates with playback, GAME notes and the local signal summary. A CTC token
