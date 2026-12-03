@@ -13,19 +13,23 @@ timing, use [the interchange workflow](references/import-midi-krc.md).
    ownership against the recording. Confirm the audio origin, tempo and grid
    phase. Use a verified score for the matching recording when available.
    [Project preparation](references/timing-from-audio.md#from-recording-to-saved-project)
-2. **Draft the notes.** Keep raw and grid-quantized GAME results. Use the confirmed
-   eighth-note grid by default (`cells=2`). Use finer subdivisions where needed to
-   preserve audible attacks or rests, such as a sustained sixteenth-note run
-   (`cells=4`). [Grid fit](references/timing-from-audio.md#check-the-eighth-note-grid)
+2. **Draft the notes.** Keep raw and grid-quantized GAME results. Place **both NOTE
+   starts and ends** on the confirmed eighth-note grid by default (`cells=2`).
+   Before using a finer or off-grid boundary, identify the attack, pitch step or
+   rest that the eighth-note version loses. Map the lyrics to the resulting notes.
+   [Grid fit](references/timing-from-audio.md#check-the-eighth-note-grid)
 3. **Review the mapping.** For Japanese vocals, compare MMS or Yohane onset
-   estimates with playback, GAME notes and the local signal summary. For other
+   estimates with playback, GAME notes and the local signal summary. A CTC token
+   can end while its vowel is still sounding. Place releases and breathing gaps
+   using the vocal, GAME note-offs and the following attack. For other
    languages, use listening, beat phase, pitch and the waveform for fine timing.
    Check model disagreements, rapid phrases and overlapping handoffs.
    [Phrase checks](references/timing-analysis.md#resolve-an-uncertain-phrase) ·
    [Overlapping voices](references/backing-vocals.md)
-4. **Save and reopen.** Check the mapping, entrances, voice channels and
-   off-grid boundaries. Keep the recording available and record any requested
-   channel or timing offset with the project. [Saved project checks](references/timing-from-audio.md#check-the-saved-project)
+4. **Save and reopen.** Run the [timing audit](references/timing-from-audio.md#check-the-saved-project)
+   on the saved `.nto`. Review starts and ends separately, then check same-voice
+   gaps inside each line against the recording. Check mapping, entrances and voice
+   channels. Keep the recording available and record any requested channel or timing offset.
 
 Share a NOTE when equal divisions fit the sung entries. Reserve `.0` for passing
 sounds that need no separate timing. Give a written sound [an explicit interval

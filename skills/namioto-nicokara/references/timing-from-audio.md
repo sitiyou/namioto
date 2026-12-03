@@ -30,6 +30,16 @@ For a draft entered in seconds, `document.quantize cell=0.5` snaps note starts a
 
 Save with `Ctrl+S` or `project.save` and let the lyric mapping finish. Over IPC, check `subtitle.pending` in `state.get`. Reopen the saved `.nto` and verify the BPM, grid offset, KRC line breaks, readings and chapter entrances.
 
+Run the read-only [timing audit](../scripts/audit_timing.py) from the skill directory with the Python interpreter that has Namioto installed.
+
+```sh
+python scripts/audit_timing.py song.nto > timing.json
+```
+
+The JSON counts NOTE starts and ends separately per lyric channel. Each boundary goes in the coarsest matching grid bucket (eighth, sixteenth, thirty-second, or outside all three), with 1 ms of rounding tolerance. Use `grid_exceptions` to locate individual boundaries by line, reading and project time. `within_line_gaps` lists spaces between adjacent mapped NOTEs on the same line and channel, longest first. A gap can land exactly on the grid.
+
+If you have raw GAME results from the aligned vocal, add `--game vocal-game.json` (the object with the `notes` list from `analysis.transcription`). For multiple lyric channels, select the matching voice with `--channel N`. This puts gaps spanned by a single detected pitch first. Check those intervals against the recording for a sustained vowel, a reattack or a real breath. The report supplies review candidates and leaves the saved timings intact.
+
 - **KRC mapping.** Compare NOTE coverage and requested slots on each vocal channel. `document.notes` includes the full note stream, and `analysis.phrase` gives the slot groups and owned note IDs for each line. Check unmatched notes at chapter gaps and the end. Check the sung entries against the equal divisions within shared NOTEs. Review zero slots and multi-NOTE sounds against the phrase's rhythm and the following sound's ownership. Check that sounds in an internal pause have an [explicit interval](timing-analysis.md#place-a-sound-in-an-internal-pause) and that their neighboring sounds still own the intended NOTEs. [Phrase review checks](timing-analysis.md#resolve-an-uncertain-phrase)
 - **Timing and pitch.** Review every start or end outside the confirmed eighth-note grid, including boundaries on the sixteenth-note grid. This includes notes an eighth plus a sixteenth long. For each exception, identify what the eighth-note version loses in the phrase. Restore the eighth-note boundary when the pulse and phrasing read correctly there. Check held vowels, isolated pitch jumps, same-voice overlaps and the consistency of repeated phrases.
 - **Phrase transitions.** Check the first entrance, places where the song resumes after a break, revised line breaks and overlapping voices. With a preview available, watch the timing at normal speed and check whether rapid wipes, stalls or late line changes reflect the phrase. Listen when audio can be reviewed.
