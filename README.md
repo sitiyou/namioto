@@ -52,7 +52,6 @@ moves the beat grid while the notes keep their audio times.
 | [Using the editor](docs/usage.md) | Projects, spectrum, editing shortcuts, playback, channels and settings |
 | [Lyrics and karaoke](docs/lyrics.md) | KRC import, readings, alignment, mapping and karaoke export |
 | [Time lyrics against a recording](skills/namioto-nicokara/references/timing-from-audio.md) | Use GAME and an eighth-note grid to build or revise a project. [Agent skill](skills/namioto-nicokara/SKILL.md) |
-| [Import matched MIDI and KRC](skills/namioto-nicokara/references/import-midi-krc.md) | Bring existing notes and lyric mapping into a project |
 | [Command-line tools](docs/cli.md) | Analysis, subtitle export, watch mode and remote control |
 | [Development](docs/development.md) | Source setup, tests, packaging and model conversion |
 

@@ -1,13 +1,12 @@
 ---
 name: namioto-nicokara
-description: Time karaoke lyrics against a recording or revise a saved .nto in Namioto. Reuse matching MIDI and annotated lyrics when available.
+description: Time karaoke lyrics against a recording or revise a saved .nto in Namioto.
 ---
 
 # Time karaoke lyrics in Namioto
 
-Start with a recording and [KRC lyrics and readings](../../docs/lyrics.md#write-krc),
-or open an existing `.nto` with its audio. For matching MIDI and KRC with existing
-timing, use [the interchange workflow](references/import-midi-krc.md).
+Start with a recording and [lyrics with readings](../../docs/lyrics.md#write-krc),
+or open an existing `.nto` with its audio.
 
 1. **Check the material.** Verify wording, readings, phrase breaks and voice
    ownership against the recording. Confirm the audio origin, tempo and grid
