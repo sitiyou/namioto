@@ -120,3 +120,31 @@ def test_romajiasr_bounds_the_inference_window(audio):
     sf.write(audio, np.zeros(31 * align.SAMPLE_RATE, dtype=np.float32), align.SAMPLE_RATE)
     with pytest.raises(ValueError, match="at most 30 seconds"):
         analyze_clip(audio, model="romajiasr")
+
+
+def test_romajiasr_song_decodes_once_across_window_seams(audio, monkeypatch):
+    from namioto.analysis import romajiasr
+
+    waveform = np.arange(55 * romajiasr.SAMPLE_RATE, dtype=np.float32)
+    monkeypatch.setattr(romajiasr.AudioWindow, "load", lambda *args: waveform)
+    lengths = []
+
+    class Session:
+        def run(self, outputs, feeds):
+            samples = feeds["input_values"][0]
+            lengths.append(len(samples))
+            first = int(samples[0]) // romajiasr.FRAME_SAMPLES
+            count = (len(samples) - 400) // romajiasr.FRAME_SAMPLES + 1
+            frames = first + np.arange(count)
+            return [np.isin(frames, [1299, 1300, 1302, 2599, 2600])[None, :].astype(int)]
+
+    monkeypatch.setattr(romajiasr, "_model", lambda *_: (Session(), {1: "i"}, 0))
+    result = romajiasr.recognize_song(audio, "cpu")
+    assert lengths == [28 * 16000, 30 * 16000, 5 * 16000]
+    assert result["duration"] == 55
+    assert [(token["start_frame"], token["end_frame"]) for token in result["tokens"]] == [
+        (1299, 1301),
+        (1302, 1303),
+        (2599, 2601),
+    ]
+    assert [token["time"] for token in result["tokens"]] == pytest.approx([25.9925, 26.0525, 51.9925])

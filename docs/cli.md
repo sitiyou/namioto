@@ -175,6 +175,12 @@ The first call downloads the [RomajiASR v1.0.0 ONNX archive](https://github.com/
 uv run namioto-ctl --timeout 120 analysis.clip model=romajiasr audio=/path/to/vocal.wav start=22.3 end=25.5
 ```
 
+For a whole vocal in the editor, start `analysis.recognize` and poll
+`analysis.recognition job=ID` for its status. The job joins overlapping windows on
+the recording clock. `analysis.phrase` reads its tokens by time window. A new
+`analysis.recognize` call reuses a running or completed result for the same audio
+and model options. Editing KRC does not require another recognition pass.
+
 ## Export ASS
 
 ASS export writes one event per timed lyric line using a single default style.
@@ -269,7 +275,7 @@ running editor's methods and parameters.
 Load the separated voice and set the project KRC. Start a measurement with
 `namioto-ctl analysis.align model=yohane channel=0`, then poll
 `namioto-ctl analysis.alignment job=ID` on the same instance. The editor keeps the latest
-32 GAME and lyric-alignment jobs in memory, keyed by job ID, until remote control stops.
+32 GAME, RomajiASR and lyric-alignment jobs in memory, keyed by job ID, until remote control stops.
 Each alignment records its audio path, file stamp, channel and lyric signature. A completed
 job returns one row per lyric line on the selected channel, with start/end pairs in seconds,
 scores and onset uncertainty bounds per Sound. A failed job includes the error.
@@ -320,26 +326,30 @@ Use these as review cues. They measure quantization geometry and collisions.
 
 ### Review and edit one phrase
 
-After running GAME or a lyric aligner, call `analysis.phrase line=0 channel=0`.
-The line index counts displayed KRC lines from zero across chapters. The result
-includes the line's notes in seconds, stable note IDs, KRC mapping groups and the
-readings of the surrounding sounds. `context` defaults to one sound on either
-side in the same voice. Context note IDs resolve through `context_notes`.
+After preparing GAME and, for Japanese vocals, RomajiASR, call `analysis.phrase
+start=22.0 end=25.5` to inspect an audio window. This works before notes or lyrics
+exist. Add `line=0 channel=0` to include the display line's KRC, revision, NOTE
+IDs and mapping. The line index counts displayed KRC lines from zero across
+chapters. When the line already has notes, omit the explicit window to use its
+notes and nearby Sounds with one beat of audio on either side to check entrances
+and releases. An explicit `start` or `end` sets that edge directly. `context`
+defaults to one Sound on either side in the same voice. Context note IDs resolve
+through `context_notes`.
 Phrase review times use seconds rounded to the nearest millisecond. Fields
 ending in `_ms` use whole milliseconds.
 
-The result uses the latest completed GAME job for the recording and the latest
-matching MMS and Yohane jobs for that channel's lyrics. Each `game.quantization`
-row gives the pitch and the raw and snapped onset and offset for one note.
-A null `quantized_index` identifies a dropped note. Scripts that previously read
-`game.raw` or `game.quantized` can read these rows for the phrase, or request the
-full note lists with `analysis.transcription` and `analysis.transcription_grid`.
-Each sound includes the model times, scores and onset bounds.
+The result uses the latest completed GAME and RomajiASR jobs for the recording.
+`romajiasr` contains independent `{text, time}` candidates in the selected
+window. Use `analysis.clip` when MMS or Yohane evidence is useful for a specific
+passage. Each `game.quantization` row gives the pitch and the raw and snapped
+onset and offset for one note. A null `quantized_index` identifies a dropped
+note. Request the full lists with `analysis.transcription` and
+`analysis.transcription_grid`.
 The default GAME grid has two cells per beat (eighth notes) and uses the
 estimated phase. Pass `estimate_phase=false` to review the confirmed editor
 grid. `game.offset_ms` reports the offset used. Missing evidence is listed
-in `missing`. With no mapped or aligned times, supply `start` and `end`
-in seconds to select the audio interval.
+in `missing`. For a line with no mapped notes, supply `start` and `end` in
+seconds to select its audio interval.
 
 By default, `signal_summary` measures local harmonic levels at each note pitch
 and short-window RMS from the loaded recording. Rows identify the full GAME
@@ -372,7 +382,11 @@ array's `next_start` and the same end time. Sampled arrays retain the exact
 start, frame spacing and continuation time for this purpose.
 
 To review a mapping change, pass the line's `revision`, its ordered `notes` and
-its `mapping` to `document.apply_phrase`. The default is a read-only preview
+either its `mapping` or its replacement display-line `krc` to `document.apply_phrase`.
+Use `krc` to change a reading or edit local lyrics, including their NOTE counts
+and groups. `analysis.phrase` returns editable KRC for the whole display line,
+including any other voices on that line. Preserve their text, readings, and
+NOTE assignments in the replacement. The default is a read-only preview
 showing both versions and the next sound's note ownership. With a connected
 Python IPC client, for example, split a sustained vowel on a one-sound,
 one-note first line after confirming the second pitch in the recording:

@@ -1,10 +1,8 @@
 # Check sung words with RomajiASR
 
-Listen to the isolated vocal or a short stereo-side clip when available. Use
-RomajiASR for Japanese readings or responses that remain unclear, or when only
-model analysis is available. It proposes romanized sounds, including morae
-such as `shi` and the geminate marker `cl` for っ. Compare its output with the
-phrase, printed lyrics and repeated passages before editing KRC.
+Start with the RomajiASR tokens in `analysis.phrase`. It proposes romanized
+sounds such as `shi` and `cl` for `っ`. Compare them with the printed lyrics,
+the isolated vocal and repeated passages before editing a reading.
 
 ## Transcribe a passage
 
@@ -18,11 +16,11 @@ The model downloads on first use and uses Namioto's ONNX Runtime. See [CLI outpu
 
 ## Check lyric readings
 
-1. Review the reading when the lyrics give an unusual reading or the alignment repeatedly skips or shifts around one word. Forced alignment uses the sounds derived from KRC, so an incorrect reading can also displace neighboring sounds.
+1. Review the reading when the performed word differs from the printed ruby or a token sequence looks shifted around it. Check that the token sequence belongs to this phrase and voice.
 2. Compare the proposed sounds with the printed ruby if available, the phrase context and another performance of the line if the song repeats it. Check likely omissions and substitutions by listening across the whole phrase.
-3. Preserve the printed lyric and change its KRC reading to the one supported by the performance. For example, if the lyric displays 宇宙 and the singer sings そら as a meaning-based reading (義訓), write `宇宙[そら]`. Re-run lyric alignment for the affected channel and check the edited phrase and its neighbors. If the evidence is inconclusive, record the candidate reading for review.
+3. Preserve the printed lyric and write the reading supported by the performance. If the lyric displays 宇宙 and the singer sings そら as a meaning-based reading (義訓), use `宇宙[そら]`. Send the revised line in `document.apply_phrase` with its NOTE assignments. Check the changed phrase and its neighbors in the preview. Keep uncertain readings for review.
 
-When you have two candidate readings, use [clip analysis](../../../docs/cli.md#inspect-an-audio-clip) to compare them with MMS or Yohane on the same vocal passage. Keep their surrounding words identical. Use the score and alignment to judge which reading better explains the recording before changing KRC.
+If reading candidates remain difficult to distinguish, use [clip analysis](../../../docs/cli.md#inspect-an-audio-clip) with MMS or Yohane on the same vocal passage. Keep the surrounding words identical and compare the proposed spans with the recording.
 
 ## Identify a backing response
 

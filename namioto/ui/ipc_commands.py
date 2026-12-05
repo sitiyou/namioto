@@ -22,6 +22,7 @@ import json
 import math
 import sys
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -118,21 +119,19 @@ def _analysis_device(params: dict) -> str:
     return device
 
 
-class ClipAnalysis(LoadingThread):
-    """Run the same clip analysis as the CLI off the editor event loop."""
+class AudioAnalysis(LoadingThread):
+    """Run an audio analysis off the editor event loop and deliver its result on completion."""
 
-    def __init__(self, audio: str, clip_options: dict):
+    def __init__(self, audio: str, analyze: Callable[[Path], dict]):
         super().__init__(audio)
-        self.clip_options = clip_options
-        self.result: dict | IpcError = IpcError("failed", "Clip analysis finished without a result")
+        self.analyze = analyze
+        self.result: dict | IpcError = IpcError("failed", "Audio analysis finished without a result")
         self.reply: Callable[[dict | IpcError], None] | None = None
         self.failed.connect(self._set_error)
         self.finished.connect(self._deliver)
 
     def load(self) -> None:
-        from namioto.analysis.clip import analyze_clip
-
-        self.result = analyze_clip(self.path, **self.clip_options)
+        self.result = self.analyze(self.path)
 
     @Slot(str)
     def _set_error(self, error: str) -> None:
@@ -158,6 +157,7 @@ class WindowBridge:
         self._game_process = None
         self._alignment_worker = None
         self._clip_worker = None
+        self._recognition_worker = None
         self._analysis_jobs = {}
         self._group_changes = False
         self._subtitle_revision = 0
@@ -382,6 +382,18 @@ class WindowBridge:
             params={"job": "ID returned by analysis.transcribe"},
         )
         add(
+            "analysis.recognize",
+            self.start_recognition,
+            summary="Recognize Japanese sung sounds across the current vocal using RomajiASR",
+            params={"device?": ANALYSIS_DEVICE_PARAM, "model_dir?": "local RomajiASR model directory"},
+        )
+        add(
+            "analysis.recognition",
+            self.recognition_result,
+            summary="Poll the whole-vocal RomajiASR job",
+            params={"job": "ID returned by analysis.recognize"},
+        )
+        add(
             "analysis.align",
             self.start_alignment,
             summary="Measure sound onsets from the current vocal and KRC in the background",
@@ -417,9 +429,9 @@ class WindowBridge:
         add(
             "analysis.phrase",
             self.phrase,
-            summary="Read one voice on a display line and its analysis evidence",
+            summary="Read evidence for an audio window or one voice on a display line",
             params={
-                "line": "zero-based display line",
+                "line?": "zero-based display line; omit to inspect just a start/end window",
                 "channel?": "MIDI channel (default 0)",
                 "context?": "neighboring sounds on each side (default 1)",
                 "cells?": "cells per beat (default 2)",
@@ -434,13 +446,14 @@ class WindowBridge:
         add(
             "document.apply_phrase",
             self.apply_phrase,
-            summary="Preview or commit reviewed notes and KRC slots",
+            summary="Preview or commit the KRC and notes for a phrase",
             params={
                 "line": "zero-based display line",
                 "channel?": "MIDI channel",
                 "revision": "from analysis.phrase",
                 "notes": "ordered phrase notes in seconds",
-                "mapping": "ordered {sounds, slots} groups",
+                "mapping?": "ordered {sounds, slots} groups for the current KRC",
+                "krc?": "replacement KRC for one display line, including its mapping; use in place of mapping",
                 "preview?": "true by default, false commits one undo step",
             },
         )
@@ -482,6 +495,8 @@ class WindowBridge:
             self._alignment_worker.wait()
         if self._clip_worker is not None:
             self._clip_worker.wait()
+        if self._recognition_worker is not None:
+            self._recognition_worker.wait()
         for signal, slot in self._connections:
             with contextlib.suppress(TypeError):
                 signal.disconnect(slot)
@@ -1056,6 +1071,14 @@ class WindowBridge:
             return (stat.st_size, stat.st_mtime_ns)
         return None
 
+    def audio_jobs(self):
+        audio, stamp = self.window.audio_path, self.audio_stamp()
+        return (
+            job
+            for job in reversed(self._analysis_jobs.values())
+            if job.get("audio") == audio and job["audio_stamp"] == stamp
+        )
+
     @staticmethod
     def alignment_key(text, channel):
         from namioto.lyricmap.channels import split
@@ -1071,18 +1094,18 @@ class WindowBridge:
         )
         return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
-    def _phrase(self, params):
+    def _phrase(self, params, *, line_required=True):
         from namioto.ui.ipc_phrase import Phrase
 
         return Phrase(
             self.window,
-            _whole(params, "line", low=0),
+            _whole(params, "line", low=0) if line_required or "line" in params else None,
             _whole(params, "channel", low=0, high=15, required=False, default=0),
         )
 
     def phrase(self, params):
         try:
-            return self._phrase(params).inspect(
+            return self._phrase(params, line_required=False).inspect(
                 self, params, _whole(params, "context", low=0, high=32, required=False, default=1)
             )
         except KrcError as error:
@@ -1151,6 +1174,50 @@ class WindowBridge:
             raise IpcError("unknown_job", "No matching transcription job")
         return dict(job)
 
+    def start_recognition(self, params: dict) -> dict:
+        from namioto.analysis.romajiasr import recognize_song
+
+        audio = self.window.audio_path
+        if not audio:
+            raise IpcError("missing_input", "Load a vocal first")
+        provider = devices.resolve(_analysis_device(params))
+        directory = Path(_text(params, "model_dir")).resolve() if "model_dir" in params else None
+        options = {"provider": provider, "directory": directory}
+        for job in self.audio_jobs():
+            if job.get("kind") == "romajiasr" and job["options"] == options and job["status"] != "failed":
+                return self._recognition_status(job)
+        if self._recognition_worker is not None:
+            raise IpcError("busy", "RomajiASR recognition is running")
+
+        job = {"job": uuid4().hex, "status": "running", "audio": audio, "kind": "romajiasr", "options": options}
+        worker = AudioAnalysis(audio, partial(recognize_song, **options))
+
+        def complete(result):
+            self._recognition_worker = None
+            if isinstance(result, IpcError):
+                job.update(status="failed", error=result.message)
+            else:
+                job.update(status="complete", **result)
+
+        worker.reply = complete
+        self._remember_job(job)
+        self._recognition_worker = worker
+        worker.start()
+        return self._recognition_status(job)
+
+    @staticmethod
+    def _recognition_status(job):
+        result = {key: job[key] for key in ("job", "status", "audio", "duration", "error") if key in job}
+        if "tokens" in job:
+            result["token_count"] = len(job["tokens"])
+        return result
+
+    def recognition_result(self, params: dict) -> dict:
+        job = self._analysis_jobs.get(_text(params, "job"), {})
+        if job.get("kind") != "romajiasr":
+            raise IpcError("unknown_job", "No matching RomajiASR job")
+        return self._recognition_status(job)
+
     def start_alignment(self, params: dict) -> dict:
         from namioto.analysis import align
         from namioto.ui.align_dialog import Aligner
@@ -1188,7 +1255,7 @@ class WindowBridge:
         return dict(job)
 
     def analyze_clip(self, params: dict) -> ipc.DeferredReply:
-        from namioto.analysis.clip import MODELS
+        from namioto.analysis.clip import MODELS, analyze_clip
 
         if self._clip_worker is not None:
             raise IpcError("busy", "Clip analysis is running")
@@ -1223,7 +1290,7 @@ class WindowBridge:
             clip_options["game_size"] = _text(params, "size")
         if "language" in params:
             clip_options["game_language"] = _string(params, "language")
-        worker = ClipAnalysis(audio, clip_options)
+        worker = AudioAnalysis(audio, partial(analyze_clip, **clip_options))
 
         def start(reply: Callable[[dict | IpcError], None]) -> None:
             def complete(result: dict | IpcError) -> None:

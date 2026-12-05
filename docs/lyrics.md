@@ -51,7 +51,9 @@ lyric units, as in `(lawn).2`. For projects shared with v0.1.1, use display form
 and `．` for literal commas, hyphens and periods.
 
 Paste the result into **Project lyrics (.krc)**, import it as a `.krc` file,
-or send the text with `lyrics.set` over IPC. For assisted conversion, use
+or send the text with `lyrics.set` over IPC. To revise one display line and its NOTE
+assignments together, use [`document.apply_phrase` with `krc`](cli.md#review-and-edit-one-phrase).
+For assisted conversion, use
 [Copy prompt or Convert with the API](#add-project-lyrics). The app's
 [`DEFAULT_PROMPT`](../namioto/lyrics.py) contains the full reading rules and
 more examples.

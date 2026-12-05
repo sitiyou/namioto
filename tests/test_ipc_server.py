@@ -992,49 +992,91 @@ def test_phrase_review_roundtrip_preserves_untouched_timing(qt_app, window, endp
     assert after[2][:2] == (2.5, 2.5 + 0.357891)
 
 
-def test_phrase_joins_both_alignments_and_reuses_game(qt_app, window, endpoint, monkeypatch):
-    from namioto.ui.align_dialog import Aligner
+def test_phrase_reads_cached_romajiasr_and_game_without_lyrics(qt_app, window, endpoint, monkeypatch):
+    from namioto.analysis import romajiasr
 
     monkeypatch.setattr(window, "audio_path", "voice.wav")
-    call(qt_app, endpoint, "lyrics.set", {"text": "あ@1{い}う\nえ"})
+    calls = []
 
-    def emit(worker):
-        times = [[(t + 0.000123, t + 0.250678)] for t in (1, 2, 3)]
-        bounds = [[(0.999456, 1.012789)], [None], [None]]
-        worker.aligned.emit((times, worker.model, [], [], [[0.912345]] * 3, bounds))
+    def recognize(path, **options):
+        calls.append(path.name)
+        return {"duration": 2.5, "tokens": [{"text": "so", "time": 1.012345}, {"text": "ra", "time": 1.512345}]}
 
-    monkeypatch.setattr(Aligner, "load", emit)
-    jobs = {}
-    for model in ("mms", "yohane"):
-        job = call(qt_app, endpoint, "analysis.align", {"model": model})["job"]
-        jobs[model] = job
-        for _ in range(100):
-            if call(qt_app, endpoint, "analysis.alignment", {"job": job})["status"] == "complete":
-                break
-    assert call(qt_app, endpoint, "analysis.alignment", {"job": jobs["mms"]})["model"] == "mms"
+    monkeypatch.setattr(romajiasr, "recognize_song", recognize)
+    job = call(qt_app, endpoint, "analysis.recognize", {"device": "cpu"})["job"]
+    deadline = time.monotonic() + TIMEOUT
+    while time.monotonic() < deadline:
+        status = call(qt_app, endpoint, "analysis.recognition", {"job": job})
+        if status["status"] == "complete":
+            break
+    assert status["token_count"] == 2
     raw = [{"onset": 0.990456, "offset": 1.240789, "pitch": 64}]
     window._bridge._remember_job(
         {"job": "raw", "audio": "voice.wav", "status": "complete", "notes": raw, "kind": "game"}
     )
-    row = call(qt_app, endpoint, "analysis.phrase", {"line": 0})
-    assert row["alignment_jobs"] == jobs
-    assert set(row["game"]) == {"job", "offset_ms", "quantization"}
+    for model in ("mms", "yohane"):
+        window._bridge._remember_job({"job": model, "audio": "voice.wav", "status": "complete", "model": model})
+    params = {"start": 1, "end": 1.5, "signal_summary": False}
+    row = call(qt_app, endpoint, "analysis.phrase", params)
+    assert row["romajiasr"] == [{"text": "so", "time": 1.012}]
+    assert row["missing"] == []
     (detail,) = row["game"]["quantization"]
     assert (detail["onset"]["raw"], detail["offset"]["raw"]) == (0.99, 1.241)
-    assert isinstance(detail["offset"]["shift_ms"], int)
-    assert call(qt_app, endpoint, "analysis.transcription", {"job": "raw"})["notes"] == raw
-    first = row["sounds"][0]["alignment"]["mms"]
-    assert first == {"times": [1.0, 1.251], "scores": 0.912345, "onset_bounds": [0.999, 1.013]}
-    full = call(qt_app, endpoint, "analysis.alignment", {"job": jobs["mms"]})
-    assert full["times"][0][0] == [1.000123, 1.250678]
-    assert row["grid"]["cells"] == 2 and row["grid"]["cell_seconds"] == 0.25
-    assert [(s["reading"], s["alignment"]["mms"]["times"][0]) for s in row["sounds"]] == [
-        ("あ", 1),
-        ("う", 2),
-        ("え", 3),
-    ]
-    call(qt_app, endpoint, "lyrics.set", {"text": "お"})
-    assert set(call(qt_app, endpoint, "analysis.phrase", {"line": 0})["missing"]) == {"mms", "yohane"}
+    call(qt_app, endpoint, "lyrics.set", {"text": "宇宙[そら]"})
+    line = call(qt_app, endpoint, "analysis.phrase", dict(params, line=0))
+    assert line["romajiasr"] == row["romajiasr"]
+    assert [sound["reading"] for sound in line["sounds"]] == ["そ", "ら"]
+    assert all("alignment" not in sound for sound in line["sounds"])
+    assert "alignment_jobs" not in line
+    call(qt_app, endpoint, "transport.set_bpm", {"bpm": 120})
+    call(
+        qt_app, endpoint, "document.add_notes",
+        {"notes": [{"start": start, "duration": 0.1, "pitch": 64} for start in (1.2, 1.3)]},
+    )
+    padded = call(qt_app, endpoint, "analysis.phrase", {"line": 0, "signal_summary": False})
+    assert (padded["start"], padded["end"]) == (0.7, 1.9)
+    assert [token["text"] for token in padded["romajiasr"]] == ["so", "ra"]
+    bounded = call(qt_app, endpoint, "analysis.phrase", dict(params, line=0))
+    assert (bounded["start"], bounded["end"]) == (1, 1.5)
+    assert bounded["romajiasr"] == row["romajiasr"]
+    assert call(qt_app, endpoint, "analysis.recognize", {"device": "cpu"})["job"] == job
+    assert calls == ["voice.wav"]
+
+
+def test_phrase_applies_a_reading_and_notes_together(qt_app, window, endpoint):
+    def request(method, **params):
+        return call(qt_app, endpoint, method, params)
+
+    original = "# cue\n宇宙[う,ちゅう]@1{あ}\n---\nら"
+    request("lyrics.set", text=original)
+    request(
+        "document.add_notes",
+        notes=[
+            *({"start": i, "duration": 0.5, "pitch": 62} for i in range(4)),
+            {"start": 0.5, "duration": 0.5, "pitch": 70, "channel": 1},
+        ],
+    )
+    before = request("analysis.phrase", line=0, context=0)
+    next_line = request("analysis.phrase", line=1, context=0)
+    harmony = request("analysis.phrase", line=0, channel=1, context=0)
+    payload = {"line": 0, "revision": before["revision"], "krc": "宇宙[そら]@1{あ}", "notes": before["notes"][1:]}
+    depth = window.view.undo_stack.index()
+    assert failure(
+        qt_app, endpoint, "document.apply_phrase", dict(payload, krc="宇宙[そら]@1{い}")
+    ).code == "bad_params"
+    preview = request("document.apply_phrase", **payload)
+    assert preview["before"]["krc"] == before["krc"]
+    assert preview["after"]["krc"] == payload["krc"]
+    assert request("lyrics.get")["text"] == original
+    request("document.apply_phrase", preview=False, **payload)
+    assert window.view.undo_stack.index() == depth + 1
+    assert request("lyrics.get")["text"] == "# cue\n宇宙[そら]@1{あ}\n---\nら"
+    assert request("analysis.phrase", line=0, context=0)["notes"] == payload["notes"]
+    assert request("analysis.phrase", line=1, context=0)["notes"] == next_line["notes"]
+    assert request("analysis.phrase", line=0, channel=1, context=0)["notes"] == harmony["notes"]
+    request("undo")
+    assert request("lyrics.get")["text"] == original
+    assert request("analysis.phrase", line=0, context=0)["notes"] == before["notes"]
 
 
 def test_phrase_rejects_cross_line_edit_and_pages_signal(qt_app, window, endpoint, tmp_path, monkeypatch):
