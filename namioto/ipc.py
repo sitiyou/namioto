@@ -33,7 +33,9 @@ from typing import Any
 from namioto import __version__
 from namioto.utils import runtime_dir, write_json
 
-PROTOCOL = 1
+PROTOCOL = 2
+TICKS_PER_BEAT = 480
+NOTE_STEP_TICKS = TICKS_PER_BEAT // 4
 APP = "namioto"
 LINE_LIMIT = 1 << 20  # one line may carry a whole transcription; past this the client is cut off
 CONNECT_TIMEOUT = 5.0

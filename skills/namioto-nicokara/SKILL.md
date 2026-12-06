@@ -5,32 +5,50 @@ description: Time karaoke lyrics against a recording or revise a saved .nto in N
 
 # Time karaoke lyrics in Namioto
 
-Start with a recording and [lyrics with readings](../../docs/lyrics.md#write-krc),
-or open an existing `.nto` with its audio.
+**For a new Japanese main vocal, run the initial matching script once, then review
+every lyric line yourself before handoff.** For an existing `.nto`, start with
+phrase review on its audio.
 
-1. **Check the material.** Verify wording, readings, phrase breaks and voice
-   ownership against the recording. Confirm the audio origin, tempo and grid
-   phase. Use a verified score for the matching recording when available.
-   [Project preparation](references/timing-from-audio.md#from-recording-to-saved-project)
-2. **Prepare evidence.** Use the aligned vocal for GAME and, for Japanese
-   vocals, whole-track RomajiASR. Compare the raw and grid-quantized GAME notes
-   in the editor's spectrum. Read each phrase's evidence by time window or by
-   lyric line with existing NOTE positions. [Measure and preview](references/timing-analysis.md#measure-and-preview)
-3. **Time and map the lyrics.** Use RomajiASR token starts as candidates for
-   readings and entrances. Decide NOTE ownership and boundaries from the
-   recording, GAME, the beat and local signal evidence. Place NOTE starts and
-   ends on the confirmed eighth-note grid by default. Use finer timing for audible details.
-   Review long vowels, closures and transitions in context. Use MMS or Yohane
-   only for disputed clips. Preview NOTE and KRC changes together.
-   [Phrase checks](references/timing-analysis.md#resolve-an-uncertain-phrase) ·
-   [Overlapping voices](references/backing-vocals.md)
-4. **Save and reopen.** Run the [timing audit](references/timing-from-audio.md#check-the-saved-project)
-   on the saved `.nto`. Review starts and ends separately, then check same-voice
-   gaps inside each line against the recording. Check mapping, entrances and voice
-   channels. Keep the recording available and record any requested channel or timing offset.
+1. **Draft.** Open the aligned separated vocal in Namioto. Set the confirmed tempo
+   and grid, and load the checked KRC. [Editor setup](references/timing-from-audio.md#build-the-initial-draft)
+   Run from this skill directory with the editor's Python environment.
 
-Share a NOTE when equal divisions fit the sung entries. Reserve `.0` for passing
-sounds that need no separate timing. Give a written sound [an explicit interval
-inside a timed phrase](references/timing-analysis.md#place-a-sound-in-an-internal-pause)
-when it needs its own timing. Read [sung words](references/sung-words.md) for
-unusual readings, including 義訓.
+   ```sh
+   python scripts/draft_timing.py --instance INSTANCE_ID /path/to/song-draft.nto > /path/to/draft-review.json
+   ```
+
+2. **Review from the first line to the last.** Read each line with
+   `analysis.phrase`. Prioritize clear karaoke entrances and a clean eighth-note
+   roll. Check lyric ownership and audible attacks against the recording and
+   beat. Check the first sound after each line, especially at breaths, repeated
+   phrases and returns from instrumental sections. Join artificial splits and
+   carry tails to the next attack when the phrase sounds continuous.
+   Keep ordinary consonant closures as [zero-slot Sounds (`.0`)](references/timing-analysis.md#place-a-sound-in-an-internal-pause).
+   Check [sixteenth-note timing](#sixteenth-note-timing) across the phrase.
+   Use [focused audio evidence](references/timing-analysis.md#inspect-a-flagged-sound)
+   for flagged Sounds.
+   Preview and commit each change to NOTEs and the KRC mapping together.
+   [Review one phrase](references/timing-analysis.md#review-one-phrase)
+3. **Save and reopen.** Deliver the new `.nto` with the aligned vocal it was timed
+   on, unless the user requests another playback source. After reopening, check
+   the linked audio and validate the [notation audit](references/timing-from-audio.md#check-the-saved-project).
+   Show the user every retained finer onset and non-eighth-multiple NOTE duration
+   with its time, lyric and reason. Report any timing still uncertain.
+   [Saved project checks](references/timing-from-audio.md#check-the-saved-project)
+
+Consult [sung words](references/sung-words.md) for uncertain readings and
+[backing vocals](references/backing-vocals.md) for overlapping voices.
+
+## Sixteenth-note timing
+
+Use eighth-note starts and multiples of an eighth note for durations by
+default. For each finer onset or other duration, document what is audible at
+normal speed and why the eighth-note placement would misrepresent the phrase.
+When many finer attacks are genuinely audible, recheck BPM and grid offset
+against the accompaniment before keeping them.
+
+Keep a gap when the recording has a perceptible break that matters to the
+phrase. Carry a fading tail or a small performance gap through to the next
+attack when the line sounds continuous. A model endpoint or a dip in energy
+alone is insufficient evidence for a rest. Keep ordinary `っ.0` closures
+without inserting an extra rest if the phrase has no audible break.

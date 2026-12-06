@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Phrase evidence and validated single-undo edits on the editor's audio clock."""
+"""Phrase evidence in audio seconds and validated single-undo edits in grid ticks."""
 
 from __future__ import annotations
 
@@ -8,8 +8,7 @@ import json
 from functools import lru_cache
 
 from namioto import i18n
-from namioto.document import MIN_DURATION
-from namioto.ipc import IpcError
+from namioto.ipc import NOTE_STEP_TICKS, IpcError
 from namioto.karaoke.canonical import rebuild
 from namioto.karaoke.model import Chapter, Lyrics
 from namioto.karaoke.operations import NoteRun, SoundRef
@@ -30,8 +29,9 @@ def ownership(part, notes):
     )
 
 
-def wire(note):
-    return {"id": note.id, "pitch": note.pitch, "start": note.start, "duration": note.end - note.start}
+def wire(bridge, note):
+    view = bridge.window.view
+    return bridge.wire_note(note.pitch, view.to_beats(note.start), view.to_beats(note.end), note.id)
 
 
 @lru_cache(maxsize=8)
@@ -129,7 +129,7 @@ class Phrase:
             if end <= start:
                 raise IpcError("bad_params", "end must be greater than start")
             notes = [note for note in self.notes if note.start < end and note.end > start]
-            result = {"notes": [wire(note) for note in notes]}
+            result = {"notes": [wire(bridge, note) for note in notes]}
         else:
             first = self.all_refs.index(self.refs[0])
             refs = self.all_refs[max(0, first - context) : first + len(self.refs) + context]
@@ -152,8 +152,8 @@ class Phrase:
                 "krc": self.krc,
                 "sounds": [self._sound(ref) for ref in refs],
                 "mapping": self.mapping(),
-                "notes": [wire(n) for n in notes if n.id in self.owned],
-                "context_notes": [wire(n) for n in notes if n.id not in self.owned],
+                "notes": [wire(bridge, n) for n in notes if n.id in self.owned],
+                "context_notes": [wire(bridge, n) for n in notes if n.id not in self.owned],
             }
         cells = _whole(params, "cells", required=False, default=2)
         if cells not in (1, 2, 4, 8, 16, 32):
@@ -171,15 +171,15 @@ class Phrase:
             end=end,
             missing=[],
             grid={
-                "bpm": bpm,
+                **bridge.note_grid(),
                 "cells": cells,
                 "cell_seconds": 60 / bpm / cells,
-                "editor_offset_ms": round(self.window.view.offset * 1000),
             },
         )
         if recognition is None:
             result["missing"].append("romajiasr")
         else:
+            result["romajiasr_job"] = recognition["job"]
             result["romajiasr"] = [
                 {"text": token["text"], "time": token["time"]}
                 for token in recognition["tokens"]
@@ -199,6 +199,13 @@ class Phrase:
                     and row["offset"]["snapped"] > start
                 )
             ]
+            if not estimate_phase:
+                for row in quantization:
+                    for boundary in (row["onset"], row["offset"]):
+                        for key in ("snapped", "finer_grid"):
+                            tick = bridge.note_tick(self.window.view.to_beats(boundary[key]))
+                            if tick % NOTE_STEP_TICKS == 0:
+                                boundary[f"{key}_tick"] = tick
             result["game"] = {
                 "job": game["job"],
                 "offset_ms": grid["offset_ms"],
@@ -377,27 +384,29 @@ class Phrase:
         roll_notes = []
         original = {n.id: n for n in view.notes() if n.id in self.owned}
         next_id = view.document.next_id
+        previous_end_tick = None
         for entry in entries:
-            pitch, start, duration, channel = bridge._note_spec(entry)
-            beat_start = view.to_beats(start)
-            beat_duration = view.to_beats(duration)
+            if not isinstance(entry, dict):
+                raise IpcError("bad_params", "every note must be an object")
             if "id" in entry:
                 key = _whole(entry, "id", low=1)
                 if key not in original:
                     raise IpcError("bad_params", "Note ID belongs outside this phrase")
-                # Echoing a reviewed field keeps that coordinate exactly as stored in beats.
-                note = original[key]
-                exact_start = view.to_seconds(note.start)
-                exact_duration = view.to_seconds(note.end) - exact_start
-                if start in (round(exact_start, 3), exact_start):
-                    beat_start = note.start
-                if duration in (round(exact_duration, 3), exact_duration):
-                    beat_duration = note.duration
             else:
                 key = next_id
                 next_id += 1
-            if channel not in (None, self.channel) or beat_duration < MIN_DURATION - 1e-9:
-                raise IpcError("bad_params", "Invalid note channel or duration below editor minimum")
+            if entry.keys() == {"id"}:
+                note = original[key]
+                pitch, beat_start, beat_duration = note.pitch, note.start, note.duration
+                previous_end_tick = None
+            else:
+                pitch, start_tick, end_tick, channel = bridge.note_spec(entry, phrase=True)
+                if channel not in (None, self.channel):
+                    raise IpcError("bad_params", "Note channel differs from phrase channel")
+                if previous_end_tick is not None and start_tick < previous_end_tick:
+                    raise IpcError("bad_params", "Phrase notes overlap or are out of order")
+                beat_start, beat_duration = bridge.note_range(start_tick, end_tick)
+                previous_end_tick = end_tick
             roll_notes.append((pitch, beat_start, beat_duration, self.channel, key))
             arriving.append(
                 TimedNote(view.to_seconds(beat_start), view.to_seconds(beat_start + beat_duration), pitch, key)
@@ -415,9 +424,8 @@ class Phrase:
         ):
             raise IpcError("bad_params", "Edit overlaps another note or changes ownership outside the phrase")
         following = next((r for r in outside if r.line > self.line), None)
-        old = [wire(n) for n in self.notes if n.id in self.owned]
-        new = [wire(n) for n in arriving]
-        if not preview and (old != new or text != self.text):
+        old = [n for n in self.notes if n.id in self.owned]
+        if not preview and (old != arriving or text != self.text):
             carry = [(n.pitch, n.start, n.duration, n.channel, n.id) for n in view.notes() if n.id not in self.owned]
             with bridge.group_changes(), view.lyric_edit(i18n.tr("Edit lyrics")):
                 if not self.window._on_lyrics_saved(text):
@@ -425,8 +433,13 @@ class Phrase:
                 view.set_notes(carry + roll_notes)
         return {
             "preview": preview,
-            "before": {"notes": old, "mapping": self.mapping(), "krc": self.krc},
-            "after": {"notes": new, "mapping": groups, "krc": _krc_lines(text)[self.line]},
+            "grid": bridge.note_grid(),
+            "before": {"notes": [wire(bridge, n) for n in old], "mapping": self.mapping(), "krc": self.krc},
+            "after": {
+                "notes": [wire(bridge, n) for n in arriving],
+                "mapping": groups,
+                "krc": _krc_lines(text)[self.line],
+            },
             "next_sound": None
             if following is None
             else {

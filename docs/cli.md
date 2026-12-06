@@ -227,7 +227,7 @@ uv run namioto-ctl play
 uv run namioto-ctl seek 12.5
 uv run namioto-ctl bpm 132
 uv run namioto-ctl notes
-uv run namioto-ctl document.add_notes notes='[{"pitch":60,"start":0.5,"duration":1.0}]'
+uv run namioto-ctl document.add_notes notes='[{"pitch":60,"start_tick":480,"end_tick":960}]'
 uv run namioto-ctl project.save path=song.nto
 uv run namioto-ctl audio.open path=song.mp3 analysis='{"channels":"both"}'
 uv run namioto-ctl project.export_lyrics path=song.ass
@@ -241,6 +241,26 @@ unsaved notes fail with `dirty` unless passed `force=true`.
 
 `project.export_lyrics` writes on the editor's machine and accepts `save_krc=PATH` and
 `save_midi=PATH`. Session export commands accept `--instance` and `--timeout` like ctl.
+
+### NOTE coordinates
+
+IPC protocol 2 uses integer `start_tick` and `end_tick` for NOTE edits. One quarter
+note spans 480 ticks. Supplied NOTE coordinates must be multiples of 120 ticks,
+one sixteenth note. Tick zero is the editor's grid offset. A tick's position in the
+recording is `editor_offset_ms / 1000 + tick / ticks_per_beat * 60 / bpm`.
+Negative ticks can start a pickup at or after audio time zero. The end must be
+later than the start. Adjacent notes can share an exact tick boundary.
+
+`document.notes` returns note IDs and tick positions plus the current `grid`
+(`bpm`, `editor_offset_ms`, `ticks_per_beat` and `note_step_ticks`). The editor
+reports the nearest tick for existing positions, including positions outside
+the editing grid. `document.add_notes` and
+`document.replace_notes` take pitch and both endpoints, with an optional channel.
+`document.remove_notes` selects by pitch and start tick, with an optional end tick
+and channel to resolve ambiguous matches, or by ID alone for any existing NOTE.
+NOTE fields from the seconds-based
+protocol are invalid. Audio seek, evidence windows and saved `.nto` times use
+absolute seconds.
 
 ### Local transport and discovery
 
@@ -334,20 +354,20 @@ chapters. When the line already has notes, omit the explicit window to use its
 notes and nearby Sounds with one beat of audio on either side to check entrances
 and releases. An explicit `start` or `end` sets that edge directly. `context`
 defaults to one Sound on either side in the same voice. Context note IDs resolve
-through `context_notes`.
-Phrase review times use seconds rounded to the nearest millisecond. Fields
-ending in `_ms` use whole milliseconds.
+through `context_notes`. NOTE endpoints use ticks. Audio evidence in seconds is
+rounded to the nearest millisecond. Fields ending in `_ms` use whole milliseconds.
 
 The result uses the latest completed GAME and RomajiASR jobs for the recording.
-`romajiasr` contains independent `{text, time}` candidates in the selected
-window. Use `analysis.clip` when MMS or Yohane evidence is useful for a specific
+`romajiasr_job` identifies the job behind the independent `{text, time}`
+candidates in `romajiasr`. Use `analysis.clip` when MMS or Yohane evidence is useful for a specific
 passage. Each `game.quantization` row gives the pitch and the raw and snapped
 onset and offset for one note. A null `quantized_index` identifies a dropped
 note. Request the full lists with `analysis.transcription` and
 `analysis.transcription_grid`.
 The default GAME grid has two cells per beat (eighth notes) and uses the
 estimated phase. Pass `estimate_phase=false` to review the confirmed editor
-grid. `game.offset_ms` reports the offset used. Missing evidence is listed
+grid and get `snapped_tick` and `finer_grid_tick` where those candidates are on
+the supported editing grid. `game.offset_ms` reports the offset used. Missing evidence is listed
 in `missing`. For a line with no mapped notes, supply `start` and `end` in
 seconds to select its audio interval.
 
@@ -389,19 +409,21 @@ including any other voices on that line. Preserve their text, readings, and
 NOTE assignments in the replacement. The default is a read-only preview
 showing both versions and the next sound's note ownership. With a connected
 Python IPC client, for example, split a sustained vowel on a one-sound,
-one-note first line after confirming the second pitch in the recording:
+one-note first line after confirming the second pitch and its grid position.
+This example uses a note already on the grid with room for a split.
 
 ```python
 row = client.request("analysis.phrase", {"line": 0, "context": 0})
 note, = row["notes"]
 sound, = row["sounds"]
-half = note["duration"] / 2
+step = row["grid"]["note_step_ticks"]
+split_tick = ((note["start_tick"] + note["end_tick"] + step) // (2 * step)) * step
 edit = {
     "line": 0,
     "revision": row["revision"],
     "notes": [
-        {**note, "duration": half},
-        {"start": note["start"] + half, "duration": half, "pitch": note["pitch"] + 2},
+        {**note, "end_tick": split_tick},
+        {"start_tick": split_tick, "end_tick": note["end_tick"], "pitch": note["pitch"] + 2},
     ],
     "mapping": [{"sounds": [sound["index"]], "slots": 2}],
 }
@@ -411,11 +433,12 @@ client.request("document.apply_phrase", {**edit, "preview": False})
 ```
 
 Keep the ID when revising an existing note and omit it for a new note.
-Echoing the displayed start or duration preserves that field's original
-timing in the editor. The edit preview reports the resolved values at full precision.
+Use an object containing just `id` to retain that note's exact existing timing
+and pitch. In a full edit object, the supplied ticks set both boundaries.
 Groups cover the selected voice's sound indices in order. A group with zero
 slots consumes no note, multiple sounds with one slot share a note, and one
 sound with multiple slots consumes consecutive notes. An edit that changes
-another line's note ownership is rejected. A stale revision returns
+another line's note ownership is rejected. A changed BPM or grid offset also
+invalidates the revision. A stale revision returns
 `conflict`; read the phrase again before revising it. A committed edit of both
 notes and mapping takes one editor undo step.

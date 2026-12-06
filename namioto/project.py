@@ -385,18 +385,23 @@ def to_dict(project: Project) -> dict:
         **to_settings_dict(project.settings),
         "audio": project.audio,
         "channels": [_channel_dict(channel) for channel in project.channels],
-        "notes": [
-            {
-                "start": round(note.start, NOTE_DECIMALS),
-                "duration": round(note.duration, NOTE_DECIMALS),
-                "pitch": note.pitch,
-                "channel": note.channel,
-                **({"id": note.id} if note.id else {}),
-            }
-            for note in project.notes
-        ],
+        "notes": [_note_dict(note) for note in project.notes],
         "note_id": project.next_id,
         "lyrics": _lyrics_dict(project.lyrics),
+    }
+
+
+def _note_dict(note: Note) -> dict:
+    # Round each boundary once so a shared end and start stay together on disk.
+    scale = 10**NOTE_DECIMALS
+    start = round(note.start * scale)
+    end = round((note.start + note.duration) * scale)
+    return {
+        "start": start / scale,
+        "duration": (end - start) / scale,
+        "pitch": note.pitch,
+        "channel": note.channel,
+        **({"id": note.id} if note.id else {}),
     }
 
 

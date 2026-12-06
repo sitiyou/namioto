@@ -3,10 +3,9 @@
 interface onto an `IpcServer`'s dispatcher and drives the `MainWindow` behind them.
 
 This is the remote control's whole vocabulary. A method validates its parameters, does one thing to
-the window, and answers with what the interface now holds, so a client never has to guess. Times on
-the wire are seconds - the unit the audio, the files and the players already speak - while the roll
-keeps its own beats and converts at this boundary, the way `PianoRollView.to_seconds` does
-everywhere else.
+the window, and answers with what the interface now holds, so a client never has to guess. Note
+edits use integer ticks relative to the editor's beat grid. Audio and analysis windows use
+absolute seconds.
 
 The bridge also pushes events: any change to the notes, the channels, the tempo or the lyrics is
 broadcast as a fresh `state`, a play, pause or stop as `transport`, and a status-bar message as
@@ -38,7 +37,6 @@ from namioto.karaoke import KrcError
 from namioto.ui.loading import LoadingThread
 from namioto.ui.roll import PITCH_MAX, PITCH_MIN
 
-MATCH_SECONDS = 1e-3  # how close two notes have to be to count as the same one when removing
 ANALYSIS_DEVICE_PARAM = "auto (default), cpu or gpu"
 
 
@@ -110,6 +108,23 @@ def _flag(params: dict, name: str, default: bool = False) -> bool:
     if not isinstance(value, bool):
         raise IpcError("bad_params", f"{name} must be true or false")
     return value
+
+
+def _tick(params: dict, name: str) -> int:
+    value = _required(params, name)
+    if type(value) is not int or abs(value) >= 2**53:
+        raise IpcError("bad_params", f"{name} must be a safe integer tick")
+    if value % ipc.NOTE_STEP_TICKS:
+        raise IpcError("bad_params", f"{name} must be a multiple of {ipc.NOTE_STEP_TICKS} ticks")
+    return value
+
+
+def _note_fields(entry: Any, allowed: set[str]) -> None:
+    if not isinstance(entry, dict):
+        raise IpcError("bad_params", "every note must be an object")
+    unknown = entry.keys() - allowed
+    if unknown:
+        raise IpcError("bad_params", f"Unknown note fields: {', '.join(sorted(unknown))}")
 
 
 def _analysis_device(params: dict) -> str:
@@ -199,25 +214,25 @@ class WindowBridge:
             params={"ms": "-500 to 500"},
         )
 
-        add("document.notes", self.notes, summary="Every note, in seconds")
+        add("document.notes", self.notes, summary="Every note in grid-relative ticks")
         add(
             "document.add_notes",
             self.add_notes,
             summary="Add notes to the roll",
-            params={"notes": "[{pitch, start, duration, channel?}] in seconds"},
+            params={"notes": "[{pitch, start_tick, end_tick, channel?}]"},
         )
         add(
             "document.remove_notes",
             self.remove_notes,
             summary="Remove the notes that match these specs",
-            params={"notes": "[{pitch, start, channel?, duration?}] in seconds"},
+            params={"notes": "[{pitch, start_tick, channel?, end_tick?}] or [{id}]"},
         )
         add("document.clear_notes", self.clear_notes, summary="Remove every note")
         add(
             "document.replace_notes",
             self.replace_notes,
             summary="Replace every note, and the channels when given",
-            params={"notes": "[{pitch, start, duration, channel?}]", "channels?": "the channel list"},
+            params={"notes": "[{pitch, start_tick, end_tick, channel?}]", "channels?": "the channel list"},
         )
         add(
             "document.quantize",
@@ -451,7 +466,7 @@ class WindowBridge:
                 "line": "zero-based display line",
                 "channel?": "MIDI channel",
                 "revision": "from analysis.phrase",
-                "notes": "ordered phrase notes in seconds",
+                "notes": "ordered {pitch, start_tick, end_tick, id?} notes or {id} to keep a note",
                 "mapping?": "ordered {sounds, slots} groups for the current KRC",
                 "krc?": "replacement KRC for one display line, including its mapping; use in place of mapping",
                 "preview?": "true by default, false commits one undo step",
@@ -659,32 +674,54 @@ class WindowBridge:
             "lock": channel.lock,
         }
 
-    def _note(self, item) -> dict:
+    def note_grid(self) -> dict:
         view = self.window.view
         return {
-            "pitch": item.pitch,
-            "start": round(view.to_seconds(item.start), 6),
-            "duration": round(view.to_seconds(item.duration), 6),
-            "channel": item.channel,
+            "bpm": view.bpm,
+            "editor_offset_ms": round(view.offset * 1000),
+            "ticks_per_beat": ipc.TICKS_PER_BEAT,
+            "note_step_ticks": ipc.NOTE_STEP_TICKS,
         }
 
-    def _note_spec(self, entry: Any, *, duration: bool = True) -> tuple[int, float, float | None, int | None]:
-        if not isinstance(entry, dict):
-            raise IpcError("bad_params", "every note must be an object")
+    def note_tick(self, beat: float) -> int:
+        return round((beat - self.window.view.offset_beats) * ipc.TICKS_PER_BEAT)
+
+    def wire_note(self, pitch: int, start: float, end: float, ident: int) -> dict:
+        return {
+            "id": ident,
+            "pitch": pitch,
+            "start_tick": self.note_tick(start),
+            "end_tick": self.note_tick(end),
+        }
+
+    def note_spec(self, entry: Any, *, phrase: bool = False) -> tuple[int, int, int, int | None]:
+        fields = {"pitch", "start_tick", "end_tick", "channel"}
+        _note_fields(entry, fields | {"id"} if phrase else fields)
         pitch = _whole(entry, "pitch", low=PITCH_MIN, high=PITCH_MAX)
-        start = _number(entry, "start", low=0.0)
-        length = _number(entry, "duration", required=duration, low=0.0) if duration else None
-        if duration and length is not None and length <= 0:
-            raise IpcError("bad_params", "duration must be positive")
+        start = _tick(entry, "start_tick")
+        end = _tick(entry, "end_tick")
+        if end <= start:
+            raise IpcError("bad_params", "end_tick must be greater than start_tick")
         channel = None
         if entry.get("channel") is not None:
             channel = _whole(entry, "channel", low=0, high=CHANNEL_COUNT - 1)
-        return pitch, start, length, channel
+        return pitch, start, end, channel
+
+    def note_range(self, start: int, end: int) -> tuple[float, float]:
+        beat = self.window.view.offset_beats + start / ipc.TICKS_PER_BEAT
+        if beat < -1e-12:
+            raise IpcError("bad_params", "Note starts before audio time zero")
+        return max(beat, 0.0), (end - start) / ipc.TICKS_PER_BEAT
 
     def notes(self, _params: dict) -> dict:
-        view = self.window.view
-        ordered = sorted(view.notes(), key=lambda item: (view.to_seconds(item.start), item.pitch))
-        return {"notes": [self._note(item) for item in ordered]}
+        ordered = sorted(self.window.view.notes(), key=lambda item: (item.start, item.pitch))
+        return {
+            "grid": self.note_grid(),
+            "notes": [
+                {**self.wire_note(item.pitch, item.start, item.end, item.id), "channel": item.channel}
+                for item in ordered
+            ],
+        }
 
     def add_notes(self, params: dict) -> dict:
         entries = _required(params, "notes")
@@ -694,15 +731,9 @@ class WindowBridge:
         kept = [(item.pitch, item.start, item.duration, item.channel, item.id) for item in view.notes()]
         arriving = []
         for entry in entries:
-            pitch, start, duration, channel = self._note_spec(entry)
-            arriving.append(
-                (
-                    pitch,
-                    view.to_beats(start),
-                    view.to_beats(duration if duration is not None else 0.0),
-                    channel if channel is not None else view.active_channel,
-                )
-            )
+            pitch, start, end, channel = self.note_spec(entry)
+            beat, duration = self.note_range(start, end)
+            arriving.append((pitch, beat, duration, view.active_channel if channel is None else channel))
         view.set_notes(kept + arriving)
         return {"added": len(arriving), "notes": len(view.notes())}
 
@@ -714,18 +745,32 @@ class WindowBridge:
         remaining = list(view.notes())
         removed = 0
         for entry in entries:
-            pitch, start, duration, channel = self._note_spec(entry, duration=False)
-            for item in list(remaining):
-                if item.pitch != pitch or (channel is not None and item.channel != channel):
-                    continue
-                if abs(view.to_seconds(item.start) - start) > MATCH_SECONDS:
-                    continue
-                if duration is not None and abs(view.to_seconds(item.duration) - duration) > MATCH_SECONDS:
-                    continue
-                remaining.remove(item)
+            if isinstance(entry, dict) and entry.keys() == {"id"}:
+                ident = _whole(entry, "id", low=1)
+                matches = [item for item in remaining if item.id == ident]
+            else:
+                _note_fields(entry, {"pitch", "start_tick", "end_tick", "channel"})
+                pitch = _whole(entry, "pitch", low=PITCH_MIN, high=PITCH_MAX)
+                start = _tick(entry, "start_tick")
+                end = _tick(entry, "end_tick") if "end_tick" in entry else None
+                if end is not None and end <= start:
+                    raise IpcError("bad_params", "end_tick must be greater than start_tick")
+                channel = _whole(entry, "channel", low=0, high=CHANNEL_COUNT - 1) if "channel" in entry else None
+                matches = [
+                    item
+                    for item in remaining
+                    if item.pitch == pitch
+                    and (channel is None or item.channel == channel)
+                    and self.note_tick(item.start) == start
+                    and (end is None or self.note_tick(item.end) == end)
+                ]
+            if len(matches) > 1:
+                raise IpcError("conflict", "Note selector matches multiple notes")
+            if matches:
+                remaining.remove(matches[0])
                 removed += 1
-                break
-        view.set_notes([(item.pitch, item.start, item.duration, item.channel, item.id) for item in remaining])
+        if removed:
+            view.set_notes([(item.pitch, item.start, item.duration, item.channel, item.id) for item in remaining])
         return {"removed": removed, "notes": len(remaining)}
 
     def clear_notes(self, _params: dict) -> dict:
@@ -739,8 +784,9 @@ class WindowBridge:
         view = self.window.view
         arriving = []
         for entry in entries:
-            pitch, start, duration, channel = self._note_spec(entry)
-            arriving.append((pitch, view.to_beats(start), view.to_beats(duration or 0.0), channel or 0))
+            pitch, start, end, channel = self.note_spec(entry)
+            beat, duration = self.note_range(start, end)
+            arriving.append((pitch, beat, duration, channel or 0))
         channels = params.get("channels")
         if channels is None:
             view.set_notes(arriving)

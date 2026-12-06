@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Report saved NOTE boundaries and within-line gaps on the project's audio clock."""
+"""Audit saved NOTE timings and check reasons for finer notation."""
 
 import argparse
 import json
+import sys
 from collections import Counter, defaultdict
 from itertools import pairwise
 from pathlib import Path
@@ -26,7 +27,7 @@ def grid_at(time, beat, phase):
     return "outside_32nd"
 
 
-def audit_voice(source, channel, part, game):
+def audit_voice(source, channel, part, game, reasons):
     beat = 60 / source.settings.tempo.bpm
     phase = source.settings.editor.grid_offset_ms / 1000
     notes = [
@@ -46,9 +47,13 @@ def audit_voice(source, channel, part, game):
 
     counts = {side: Counter(dict.fromkeys((*GRIDS, "outside_32nd"), 0)) for side in ("start", "end")}
     exceptions = []
+    notation_exceptions = []
     for note in notes:
-        for side, time in (("start", note.start), ("end", note.end)):
-            grid = grid_at(time, beat, phase)
+        start_grid = grid_at(note.start, beat, phase)
+        end_grid = grid_at(note.end, beat, phase)
+        for side, time, grid in (
+            ("start", note.start, start_grid), ("end", note.end, end_grid)
+        ):
             counts[side][grid] += 1
             if grid != "eighth":
                 exceptions.append(
@@ -60,6 +65,22 @@ def audit_voice(source, channel, part, game):
                         "grid": grid,
                     }
                 )
+        duration_grid = grid_at(note.end - note.start, beat, 0)
+        if start_grid != "eighth" or duration_grid != "eighth":
+            key = f"{channel}/{note.start:.4f}/{note.end:.4f}/{note.pitch}"
+            notation_exceptions.append(
+                {
+                    "key": key,
+                    "line": line_for.get(note.id),
+                    "reading": "".join(labels[note.id]),
+                    "start": round(note.start, 4),
+                    "end": round(note.end, 4),
+                    "pitch": note.pitch,
+                    "start_grid": start_grid,
+                    "duration_grid": duration_grid,
+                    "reason": reasons.get(key, "").strip() or None,
+                }
+            )
 
     gaps = []
     for left, right in pairwise(stream):
@@ -79,7 +100,13 @@ def audit_voice(source, channel, part, game):
             gap["game_note_spans_gap"] = any(start <= left.end and end >= right.start for start, end in game)
         gaps.append(gap)
     gaps.sort(key=lambda gap: (gap.get("game_note_spans_gap", False), gap["beats"]), reverse=True)
-    return {"channel": channel, "grid_counts": counts, "within_line_gaps": gaps, "grid_exceptions": exceptions}
+    return {
+        "channel": channel,
+        "grid_counts": counts,
+        "within_line_gaps": gaps,
+        "grid_exceptions": exceptions,
+        "notation_exceptions": notation_exceptions,
+    }
 
 
 def main():
@@ -87,6 +114,7 @@ def main():
     parser.add_argument("project", type=Path)
     parser.add_argument("--game", type=Path, help="raw GAME transcription JSON for the selected voice")
     parser.add_argument("--channel", type=int, help="lyric channel number (default: all)")
+    parser.add_argument("--reasons", type=Path, help="JSON object of exception keys and their reasons")
     args = parser.parse_args()
     try:
         source = project.load(args.project)
@@ -103,15 +131,31 @@ def main():
                 parser.error("select the GAME vocal's channel with --channel")
             rows = json.loads(args.game.read_text(encoding="utf-8"))["notes"]
             game = [(float(row["onset"]), float(row["offset"])) for row in rows]
+        reasons = {}
+        if args.reasons is not None:
+            reasons = json.loads(args.reasons.read_text(encoding="utf-8"))
+            if not isinstance(reasons, dict) or any(not isinstance(reason, str) for reason in reasons.values()):
+                parser.error("reasons must be a JSON object with string values")
         report = {
             "bpm": source.settings.tempo.bpm,
             "grid_offset_ms": source.settings.editor.grid_offset_ms,
-            "voices": [audit_voice(source, ch, part, game) for ch, part in parts.items()],
+            "voices": [audit_voice(source, ch, part, game, reasons) for ch, part in parts.items()],
         }
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     print(json.dumps(report, ensure_ascii=False, indent=2))
+    if args.reasons is not None:
+        missing = [
+            row["key"]
+            for voice in report["voices"]
+            for row in voice["notation_exceptions"]
+            if row["reason"] is None
+        ]
+        if missing:
+            print("Missing notation reasons for " + ", ".join(missing), file=sys.stderr)
+            return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

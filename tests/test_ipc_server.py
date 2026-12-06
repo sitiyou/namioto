@@ -9,9 +9,15 @@ pumping `processEvents`; `call` and `failure` below wrap that so a test reads as
 from __future__ import annotations
 
 import base64
+import json
 import os
 import threading
 import time
+from decimal import Decimal
+from itertools import pairwise
+from pathlib import Path
+from runpy import run_path
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QTimer
@@ -191,12 +197,17 @@ def test_notes_round_trip(qt_app, endpoint):
         qt_app,
         endpoint,
         "document.add_notes",
-        {"notes": [{"pitch": 60, "start": 0.5, "duration": 1.0}, {"pitch": 64, "start": 2.0, "duration": 0.5}]},
+        {
+            "notes": [
+                {"pitch": 60, "start_tick": 480, "end_tick": 1440},
+                {"pitch": 64, "start_tick": 1920, "end_tick": 2400},
+            ]
+        },
     )
     assert added == {"added": 2, "notes": 2}
     notes = call(qt_app, endpoint, "document.notes")["notes"]
-    assert [(note["pitch"], note["start"], note["duration"]) for note in notes] == [(60, 0.5, 1.0), (64, 2.0, 0.5)]
-    removed = call(qt_app, endpoint, "document.remove_notes", {"notes": [{"pitch": 60, "start": 0.5}]})
+    assert [(n["pitch"], n["start_tick"], n["end_tick"]) for n in notes] == [(60, 480, 1440), (64, 1920, 2400)]
+    removed = call(qt_app, endpoint, "document.remove_notes", {"notes": [{"pitch": 60, "start_tick": 480}]})
     assert removed == {"removed": 1, "notes": 1}
     assert call(qt_app, endpoint, "document.clear_notes") == {"notes": 0}
 
@@ -205,7 +216,7 @@ def test_remote_edits_preserve_existing_note_ids_and_allocator(qt_app, window, e
     view = window.view
     view.set_notes([(60, 0.0, 1.0, 0, 100), (62, 2.0, 1.0, 0, 200)], next_id=500)
     view.undo_stack.clear()
-    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 64, "start": 2.0, "duration": 0.5}]})
+    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 64, "start_tick": 1920, "end_tick": 2400}]})
     assert [note.id for note in view.notes()] == [100, 200, 500]
     assert view.document.next_id == 501
     view.undo()
@@ -213,13 +224,13 @@ def test_remote_edits_preserve_existing_note_ids_and_allocator(qt_app, window, e
     assert view.document.next_id == 501
     view.redo()
     assert [note.id for note in view.notes()] == [100, 200, 500]
-    call(qt_app, endpoint, "document.remove_notes", {"notes": [{"pitch": 64, "start": 2.0}]})
+    call(qt_app, endpoint, "document.remove_notes", {"notes": [{"pitch": 64, "start_tick": 1920}]})
     assert [note.id for note in view.notes()] == [100, 200]
     assert view.document.next_id == 501
     view.undo()
     assert [note.id for note in view.notes()] == [100, 200, 500]
     view.redo()
-    call(qt_app, endpoint, "document.replace_notes", {"notes": [{"pitch": 67, "start": 3.0, "duration": 0.5}]})
+    call(qt_app, endpoint, "document.replace_notes", {"notes": [{"pitch": 67, "start_tick": 2880, "end_tick": 3360}]})
     assert [note.id for note in view.notes()] == [501]
     assert view.document.next_id == 502
 
@@ -231,7 +242,7 @@ def test_replace_notes_carries_channels(qt_app, endpoint):
         "document.replace_notes",
         {
             "channels": [{"channel": 3, "name": "Vocal", "program": 53, "volume": 90}],
-            "notes": [{"pitch": 67, "start": 1.0, "duration": 0.5, "channel": 3}],
+            "notes": [{"pitch": 67, "start_tick": 960, "end_tick": 1440, "channel": 3}],
         },
     )
     assert result == {"notes": 1}
@@ -242,11 +253,10 @@ def test_replace_notes_carries_channels(qt_app, endpoint):
 
 
 def test_quantize_snaps_to_the_named_cell(qt_app, endpoint):
-    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start": 0.31, "duration": 0.37}]})
+    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start_tick": 360, "end_tick": 840}]})
     assert call(qt_app, endpoint, "document.quantize", {"cell": 0.5}) == {"quantized": True}
     note = call(qt_app, endpoint, "document.notes")["notes"][0]
-    assert note["start"] == pytest.approx(0.25)
-    assert note["duration"] == pytest.approx(0.5)
+    assert (note["start_tick"], note["end_tick"]) == (480, 960)
 
 
 def test_channels_are_edited(qt_app, endpoint):
@@ -263,7 +273,7 @@ def test_channels_are_edited(qt_app, endpoint):
 
 def test_project_save_and_open_round_trip(qt_app, window, endpoint, tmp_path):
     target = tmp_path / "song.nto"
-    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 72, "start": 1.0, "duration": 2.0}]})
+    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 72, "start_tick": 960, "end_tick": 2880}]})
     state = call(qt_app, endpoint, "project.save", {"path": str(target)})
     assert state["project"]["name"] == "song.nto" and state["project"]["dirty"] is False
     assert target.exists()
@@ -276,20 +286,98 @@ def test_project_save_and_open_round_trip(qt_app, window, endpoint, tmp_path):
     assert (tmp_path / "named.nto").exists()
 
 
-def test_project_tempo_preserves_short_notes_on_open(qt_app, endpoint, tmp_path):
+@pytest.mark.parametrize(
+    ("bpm", "ticks", "boundary"),
+    [(150, (2640, 2880, 3600), "2.4800"), (123, (4800, 5040, 5280), "5.2020")],
+)
+def test_tick_phrase_saves_shared_boundary_in_absolute_seconds(qt_app, endpoint, tmp_path, bpm, ticks, boundary):
+    def request(method, **params):
+        return call(qt_app, endpoint, method, params)
+
+    request("transport.set_bpm", bpm=bpm)
+    request("transport.set_grid_offset", ms=80)
+    request("lyrics.set", text="れば")
+    row = request("analysis.phrase", line=0)
+    assert row["grid"] == {
+        "bpm": bpm, "editor_offset_ms": 80, "ticks_per_beat": 480, "note_step_ticks": 120,
+        "cells": 2, "cell_seconds": round(60 / bpm / 2, 3),
+    }
+    notes = [{"pitch": 67, "start_tick": start, "end_tick": end} for start, end in pairwise(ticks)]
+    edit = {"line": 0, "revision": row["revision"], "mapping": row["mapping"], "notes": notes}
+    preview = request("document.apply_phrase", **edit)
+    assert preview["after"]["notes"][0]["end_tick"] == preview["after"]["notes"][1]["start_tick"] == ticks[1]
+    overlap = [dict(notes[0], end_tick=ticks[1] + 120), notes[1]]
+    assert failure(qt_app, endpoint, "document.apply_phrase", dict(edit, notes=overlap)).code == "bad_params"
+    assert request("document.notes")["notes"] == []
+    request("document.apply_phrase", **edit, preview=False)
+
+    target = tmp_path / "tick-notes.nto"
+    request("project.save", path=str(target))
+    first, second = json.loads(target.read_text(), parse_float=Decimal)["notes"]
+    assert first["start"] + first["duration"] == second["start"] == Decimal(boundary)
+    request("document.clear_notes")
+    request("project.open", path=str(target), force=True)
+    assert request("analysis.phrase", line=0)["notes"] == preview["after"]["notes"]
+
+
+@pytest.mark.parametrize(
+    ("method", "params"),
+    [("transport.set_bpm", {"bpm": 150}), ("transport.set_grid_offset", {"ms": 80})],
+)
+def test_phrase_tick_preview_rejects_changed_grid(qt_app, endpoint, method, params):
+    call(qt_app, endpoint, "lyrics.set", {"text": "あ"})
+    row = call(qt_app, endpoint, "analysis.phrase", {"line": 0})
+    edit = {
+        "line": 0,
+        "revision": row["revision"],
+        "mapping": row["mapping"],
+        "notes": [{"pitch": 60, "start_tick": 480, "end_tick": 720}],
+    }
+    assert call(qt_app, endpoint, "document.apply_phrase", edit)["preview"]
+    call(qt_app, endpoint, method, params)
+    assert failure(qt_app, endpoint, "document.apply_phrase", dict(edit, preview=False)).code == "conflict"
+    assert call(qt_app, endpoint, "document.notes")["notes"] == []
+
+
+def test_note_edits_reject_seconds_and_invalid_ticks(qt_app, window, endpoint):
+    call(qt_app, endpoint, "lyrics.set", {"text": "あ"})
+    row = call(qt_app, endpoint, "analysis.phrase", {"line": 0})
+    legacy = {"pitch": 60, "start": 0.5, "duration": 0.25}
+    for method in ("document.add_notes", "document.replace_notes", "document.remove_notes"):
+        assert failure(qt_app, endpoint, method, {"notes": [legacy]}).code == "bad_params"
+    edit = {"line": 0, "revision": row["revision"], "mapping": row["mapping"], "notes": [legacy]}
+    assert failure(qt_app, endpoint, "document.apply_phrase", edit).code == "bad_params"
+    for start, end in ((True, 120), (0.0, 120), (-120, 120), (0, 60), (60, 240), (120, 0)):
+        params = {"notes": [{"pitch": 60, "start_tick": start, "end_tick": end}]}
+        assert failure(qt_app, endpoint, "document.add_notes", params).code == "bad_params"
+    off_grid = {"notes": [{"pitch": 60, "start_tick": 60, "end_tick": 240}]}
+    for method in ("document.replace_notes", "document.remove_notes"):
+        assert failure(qt_app, endpoint, method, off_grid).code == "bad_params"
+    assert failure(qt_app, endpoint, "document.apply_phrase", {**edit, **off_grid}).code == "bad_params"
+    window.view.set_notes([(60, 0.125, 0.5)])
+    note, = call(qt_app, endpoint, "document.notes")["notes"]
+    assert call(qt_app, endpoint, "document.remove_notes", {"notes": [{"id": note["id"]}]})["removed"] == 1
+    call(qt_app, endpoint, "transport.set_grid_offset", {"ms": 150})
+    pickup = {"pitch": 60, "start_tick": -120, "end_tick": 0}
+    assert call(qt_app, endpoint, "document.add_notes", {"notes": [pickup]})["added"] == 1
+    assert call(qt_app, endpoint, "document.remove_notes", {"notes": [pickup]})["removed"] == 1
+
+
+def test_project_tempo_preserves_short_notes_on_open(qt_app, window, endpoint, tmp_path):
     path = str(tmp_path / "short.nto")
     call(qt_app, endpoint, "transport.set_bpm", {"bpm": 180})
-    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 72, "start": 1, "duration": 0.025}]})
+    window.view.set_notes([(72, 3.0, 0.075)])
     call(qt_app, endpoint, "project.save", {"path": path})
     call(qt_app, endpoint, "transport.set_bpm", {"bpm": 120})
     call(qt_app, endpoint, "project.open", {"path": path, "force": True})
-    assert call(qt_app, endpoint, "document.notes")["notes"][0]["duration"] == pytest.approx(0.025)
+    note, = call(qt_app, endpoint, "document.notes")["notes"]
+    assert (note["start_tick"], note["end_tick"]) == (1440, 1476)
 
 
 def test_unsaved_changes_need_force(qt_app, window, endpoint, tmp_path):
     target = tmp_path / "other.nto"
     call(qt_app, endpoint, "project.save", {"path": str(target)})
-    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start": 0.0, "duration": 0.5}]})
+    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start_tick": 0, "end_tick": 480}]})
     assert window.project_dirty is True
     assert failure(qt_app, endpoint, "project.open", {"path": str(target)}).code == "dirty"
     assert call(qt_app, endpoint, "project.open", {"path": str(target), "force": True})["project"]["dirty"] is False
@@ -298,7 +386,7 @@ def test_unsaved_changes_need_force(qt_app, window, endpoint, tmp_path):
 def test_unknown_method_and_bad_params(qt_app, endpoint):
     assert failure(qt_app, endpoint, "does.not.exist").code == "unknown_method"
     assert failure(qt_app, endpoint, "document.add_notes", {"notes": []}).code == "bad_params"
-    bad_pitch = {"notes": [{"pitch": 200, "start": 0, "duration": 1}]}
+    bad_pitch = {"notes": [{"pitch": 200, "start_tick": 0, "end_tick": 960}]}
     assert failure(qt_app, endpoint, "document.add_notes", bad_pitch).code == "bad_params"
     assert failure(qt_app, endpoint, "transport.set_bpm", {"bpm": 1000}).code == "bad_params"
 
@@ -306,13 +394,13 @@ def test_unknown_method_and_bad_params(qt_app, endpoint):
 def test_events_are_broadcast(qt_app, endpoint, watcher):
     hello = watcher.wait_for(qt_app, "hello")
     assert hello["protocol"] == ipc.PROTOCOL and hello["pid"] > 0
-    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start": 0.0, "duration": 1.0}]})
+    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start_tick": 0, "end_tick": 960}]})
     event = watcher.wait_for(qt_app, "state")
     assert event["data"]["document"]["notes"] == 1
 
 
 def test_transport_events_are_broadcast(qt_app, endpoint, watcher):
-    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start": 0.0, "duration": 1.0}]})
+    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start_tick": 0, "end_tick": 960}]})
     watcher.wait_for(qt_app, "hello")
     call(qt_app, endpoint, "transport.toggle")
     assert watcher.wait_for(qt_app, "transport")["data"]["playing"] is True
@@ -320,7 +408,7 @@ def test_transport_events_are_broadcast(qt_app, endpoint, watcher):
 
 
 def test_status_messages_are_broadcast(qt_app, endpoint, watcher, tmp_path):
-    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start": 0.0, "duration": 1.0}]})
+    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start_tick": 0, "end_tick": 960}]})
     watcher.wait_for(qt_app, "hello")
     call(qt_app, endpoint, "project.save", {"path": str(tmp_path / "song.nto")})
     message = watcher.wait_for(qt_app, "message")
@@ -408,7 +496,7 @@ def test_import_midi_replaces_the_roll(qt_app, window, endpoint, tmp_path):
     from namioto.channels import Channel
 
     call(qt_app, endpoint, "project.save", {"path": str(tmp_path / "song.nto")})
-    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start": 0.0, "duration": 1.0}]})
+    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start_tick": 0, "end_tick": 960}]})
     target = tmp_path / "in.mid"
     midi.write(
         target,
@@ -428,7 +516,7 @@ def test_view_mix_and_history_commands(qt_app, window, endpoint):
     call(qt_app, endpoint, "mix.set_volume", {"layer": "audio", "volume": 30})
     assert window.mix.audio_volume.value() == 30
     assert call(qt_app, endpoint, "spectrum.set", {"gain": 300, "contrast": 2.0})["gain"] == 300
-    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start": 0.0, "duration": 1.0}]})
+    call(qt_app, endpoint, "document.add_notes", {"notes": [{"pitch": 60, "start_tick": 0, "end_tick": 960}]})
     assert call(qt_app, endpoint, "undo")["notes"] == 0
     assert call(qt_app, endpoint, "redo")["notes"] == 1
 
@@ -867,6 +955,8 @@ def test_phrase_flags_audible_release_removed_by_eighth_note_grid(qt_app, endpoi
         "shift_ms": -120,
         "midpoint_distance_ms": 5,
         "finer_grid": 0.625,
+        "snapped_tick": 480,
+        "finer_grid_tick": 600,
         "review": True,
     }
     assert not detail["onset"]["review"]
@@ -904,9 +994,9 @@ def test_phrase_summarizes_a_pitch_change_and_a_high_band_sound_in_a_mapped_gap(
         "document.add_notes",
         {
             "notes": [
-                {"start": 0.25, "duration": 0.25, "pitch": 60},
-                {"start": 0.5, "duration": 0.25, "pitch": 69},
-                {"start": 1.0, "duration": 0.2, "pitch": 69},
+                {"start_tick": 240, "end_tick": 480, "pitch": 60},
+                {"start_tick": 480, "end_tick": 720, "pitch": 69},
+                {"start_tick": 960, "end_tick": 1200, "pitch": 69},
             ]
         },
     )
@@ -932,7 +1022,10 @@ def test_phrase_edit_preview_commit_undo_and_stale_revision(qt_app, window, endp
         return call(qt_app, endpoint, method, params)
 
     request("lyrics.set", text="あいうえ\nお")
-    request("document.add_notes", notes=[{"start": i, "duration": 0.5, "pitch": 62} for i in range(5)])
+    request(
+        "document.add_notes",
+        notes=[{"start_tick": i * 960, "end_tick": i * 960 + 480, "pitch": 62} for i in range(5)],
+    )
     before = request("analysis.phrase", line=0, context=0)
     # Drop one sound, share a note, and sing the final vowel on two notes.
     notes = before["notes"][:3]
@@ -961,21 +1054,11 @@ def test_phrase_edit_preview_commit_undo_and_stale_revision(qt_app, window, endp
 def test_phrase_review_roundtrip_preserves_untouched_timing(qt_app, window, endpoint):
     call(qt_app, endpoint, "transport.set_bpm", {"bpm": 120})
     call(qt_app, endpoint, "lyrics.set", {"text": "あいう"})
-    call(
-        qt_app,
-        endpoint,
-        "document.add_notes",
-        {
-            "notes": [
-                {"start": 0.123456, "duration": 0.03125, "pitch": 60},  # editor minimum rounds down
-                {"start": 1.234567, "duration": 0.246789, "pitch": 62},
-                {"start": 2.345678, "duration": 0.357891, "pitch": 64},
-            ]
-        },
-    )
+    window.view.set_notes([(60, 0.246912, 0.0625), (62, 2.469134, 0.493578), (64, 4.691356, 0.715782)])
     row = call(qt_app, endpoint, "analysis.phrase", {"line": 0})
-    assert [(n["start"], n["duration"]) for n in row["notes"]] == [(0.123, 0.031), (1.235, 0.247), (2.346, 0.358)]
-    payload = {key: row[key] for key in ("line", "revision", "notes", "mapping")}
+    assert [(n["start_tick"], n["end_tick"]) for n in row["notes"]] == [(119, 149), (1185, 1422), (2252, 2595)]
+    payload = {key: row[key] for key in ("line", "revision", "mapping")}
+    payload["notes"] = [{"id": note["id"]} for note in row["notes"]]
     depth = window.view.undo_stack.index()
     before = window._target_notes()
     result = call(qt_app, endpoint, "document.apply_phrase", dict(payload, preview=False))
@@ -983,13 +1066,100 @@ def test_phrase_review_roundtrip_preserves_untouched_timing(qt_app, window, endp
     assert window.view.undo_stack.index() == depth
     assert call(qt_app, endpoint, "analysis.phrase", {"line": 0})["revision"] == row["revision"]
 
-    row["notes"][1]["duration"] = 0.3
-    row["notes"][2]["start"] = 2.5
+    payload["notes"][1] = dict(row["notes"][1], start_tick=1200, end_tick=1440)
+    payload["notes"][2] = dict(row["notes"][2], start_tick=2400, end_tick=2760)
     call(qt_app, endpoint, "document.apply_phrase", dict(payload, preview=False))
     after = window._target_notes()
     assert after[0] == before[0]
-    assert after[1][:2] == (before[1][0], before[1][0] + 0.3)
-    assert after[2][:2] == (2.5, 2.5 + 0.357891)
+    assert after[1][:2] == pytest.approx((1.25, 1.5))
+    assert after[2][:2] == pytest.approx((2.5, 2.875))
+
+
+@pytest.mark.parametrize(
+    ("voiced_until", "rms_resume", "rms_end", "end_tick", "source"),
+    [(0.32, None, 0.32, 240, "rms"), (0.20, None, None, 120, "raw_game"),
+     (0.20, 0.28, 0.32, 120, "raw_game")],
+)
+def test_timing_draft_saves_through_editor_and_reports_unmatched_line(
+    qt_app, window, endpoint, tmp_path, voiced_until, rms_resume, rms_end, end_tick, source
+):
+    import numpy as np
+    import soundfile as sf
+
+    from namioto import project
+
+    def request(method, **params):
+        return call(qt_app, endpoint, method, params)
+
+    vocal = tmp_path / "vocal.wav"
+    waveform = np.zeros(32000)
+    waveform[640:round(voiced_until * 8000)] = 0.3
+    if rms_resume is not None:
+        waveform[round(rms_resume * 8000):2560] = 0.3
+    sf.write(vocal, waveform, 8000)
+    request("audio.open", path=str(vocal))
+    deadline = time.monotonic() + TIMEOUT
+    while not request("state.get")["audio"]["loaded"]:
+        assert time.monotonic() < deadline
+    request("transport.set_grid_offset", ms=80)
+    request("lyrics.set", text="はっこ\nす\nひ")
+    bridge = window._bridge
+    bridge._remember_job({
+        "job": "game", "kind": "game", "status": "complete", "audio": str(vocal),
+        "notes": [{"onset": a, "offset": b, "pitch": p} for a, b, p in
+                  ((0.08, 0.245, 60), (0.25, 0.26, 60), (0.33, 0.58, 62), (1.58, 1.83, 65))],
+    })
+    bridge._remember_job({
+        "job": "romaji", "kind": "romajiasr", "status": "complete", "audio": str(vocal), "duration": 4,
+        "tokens": [{"text": token, "time": at} for token, at in
+                   (("wa", 0.09), ("cl", 0.205), ("ko", 0.32), ("hi", 1.58))],
+    })
+
+    draft = run_path(str(Path(__file__).parents[1] / "skills/namioto-nicokara/scripts/draft_timing.py"))
+    target = tmp_path / "song-draft.nto"
+    args = SimpleNamespace(channel=0, output=target, game_job="game", recognition_job="romaji", timeout=5)
+    with ipc.Client(endpoint, keep_events=False) as client:
+        report = _run(qt_app, lambda: draft["create_draft"](client, args))
+
+    assert [(line["line"], line["notes"]) for line in report["lines"]] == [(0, 2), (1, 0), (2, 1)]
+    disputed_tail, closure = report["lines"][0]["attention"]
+    assert disputed_tail["sounds"] == ["は"] and disputed_tail["reason"] == "tail_disagreement"
+    assert closure["sounds"] == ["っ"] and closure["reason"] == "consonant_closure"
+    missing, = report["lines"][1]["attention"]
+    assert missing["sounds"] == ["す"] and missing["reason"] == "unmatched_pronunciation"
+    assert report["lines"][1]["start"] < report["lines"][1]["end"]
+    reopened = project.load(target)
+    assert project.resolve_audio(target, reopened.audio) == vocal
+    assert reopened.lyrics.text.splitlines()[0] == "はっ.0こ"
+    assert [note.start for note in reopened.notes] == pytest.approx([0.08, 0.33, 1.58])
+    assert report["lines"][0]["tails"][0] == {
+        "sound": 0,
+        "raw_end": 0.245,
+        "game_end": 0.26,
+        "rms_end": rms_end,
+        "rms_resume": rms_resume,
+        "next_onset": 0.32,
+        "base_end_tick": 120,
+        "end_tick": end_tick,
+        "source": source,
+    }
+    assert request("analysis.phrase", line=0)["notes"][0]["end_tick"] == end_tick
+    assert request("analysis.phrase", line=1)["mapping"] == [{"sounds": [0], "slots": 0}]
+    assert request("analysis.phrase", line=2)["notes"][0]["pitch"] == 65
+    review = run_path(str(Path(__file__).parents[1] / "skills/namioto-nicokara/scripts/review_point.py"))
+    with ipc.Client(endpoint, keep_events=False) as client:
+        focused = _run(qt_app, lambda: review["inspect_point"](client, report, 0, 0))
+        gap = _run(qt_app, lambda: review["inspect_point"](client, report, 0, 1))
+        unmatched = _run(qt_app, lambda: review["inspect_point"](client, report, 1, 0))
+    assert focused["kind"] == "release"
+    assert focused["draft_tail"]["rms_resume"] == rms_resume
+    assert focused["sound"]["reading"] == "は"
+    assert focused["following_note_start"] == pytest.approx(0.33)
+    assert focused["eighth_endpoints"] == [{"end": 0.33, "gap_to_next_ms": 0}]
+    assert focused["rms_dbfs"] and focused["phrase"]["signal_summary"]["notes"]
+    assert gap["kind"] == "gap" and gap["sound"]["reading"] == "っ"
+    assert unmatched["kind"] == "onset" and unmatched["sound"]["reading"] == "す"
+    assert unmatched["phrase"]["start"] < unmatched["phrase"]["end"]
 
 
 def test_phrase_reads_cached_romajiasr_and_game_without_lyrics(qt_app, window, endpoint, monkeypatch):
@@ -1029,10 +1199,7 @@ def test_phrase_reads_cached_romajiasr_and_game_without_lyrics(qt_app, window, e
     assert all("alignment" not in sound for sound in line["sounds"])
     assert "alignment_jobs" not in line
     call(qt_app, endpoint, "transport.set_bpm", {"bpm": 120})
-    call(
-        qt_app, endpoint, "document.add_notes",
-        {"notes": [{"start": start, "duration": 0.1, "pitch": 64} for start in (1.2, 1.3)]},
-    )
+    window.view.set_notes([(64, 2.4, 0.2), (64, 2.6, 0.2)])
     padded = call(qt_app, endpoint, "analysis.phrase", {"line": 0, "signal_summary": False})
     assert (padded["start"], padded["end"]) == (0.7, 1.9)
     assert [token["text"] for token in padded["romajiasr"]] == ["so", "ra"]
@@ -1052,8 +1219,8 @@ def test_phrase_applies_a_reading_and_notes_together(qt_app, window, endpoint):
     request(
         "document.add_notes",
         notes=[
-            *({"start": i, "duration": 0.5, "pitch": 62} for i in range(4)),
-            {"start": 0.5, "duration": 0.5, "pitch": 70, "channel": 1},
+            *({"start_tick": i * 960, "end_tick": i * 960 + 480, "pitch": 62} for i in range(4)),
+            {"start_tick": 480, "end_tick": 960, "pitch": 70, "channel": 1},
         ],
     )
     before = request("analysis.phrase", line=0, context=0)
@@ -1096,9 +1263,9 @@ def test_phrase_rejects_cross_line_edit_and_pages_signal(qt_app, window, endpoin
         "document.add_notes",
         {
             "notes": [
-                {"start": 1, "duration": 0.3, "pitch": 60},
-                {"start": 2, "duration": 0.3, "pitch": 62},
-                {"start": 1, "duration": 0.4, "pitch": 70, "channel": 1},
+                {"start_tick": 960, "end_tick": 1200, "pitch": 60},
+                {"start_tick": 1920, "end_tick": 2160, "pitch": 62},
+                {"start_tick": 960, "end_tick": 1320, "pitch": 70, "channel": 1},
             ]
         },
     )
@@ -1116,12 +1283,12 @@ def test_phrase_rejects_cross_line_edit_and_pages_signal(qt_app, window, endpoin
         "revision": row["revision"],
         "preview": False,
         "mapping": row["mapping"],
-        "notes": [dict(row["notes"][0], start=3)],
+        "notes": [dict(row["notes"][0], start_tick=2880, end_tick=3120)],
     }
     depth = window.view.undo_stack.index()
     assert failure(qt_app, endpoint, "document.apply_phrase", payload).code == "bad_params"
     assert window.view.undo_stack.index() == depth
-    payload["notes"][0]["start"] = 1.1
+    payload["notes"][0].update(start_tick=1080, end_tick=1320)
     call(qt_app, endpoint, "document.apply_phrase", payload)
     harmony = call(qt_app, endpoint, "analysis.phrase", {"line": 0, "channel": 1})
-    assert harmony["notes"][0]["start"] == 1
+    assert harmony["notes"][0]["start_tick"] == 960
