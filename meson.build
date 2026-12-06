@@ -1,7 +1,7 @@
 project(
   'namioto',
   'cpp',
-  version: '0.1.6',
+  version: '0.2.0',
   default_options: ['cpp_std=c++17'],
 )
 
