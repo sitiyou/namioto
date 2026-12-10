@@ -216,8 +216,16 @@ Local remote control starts by default. `--no-ipc` disables it for one run; `--i
 enables it. The old Remote settings value is ignored.
 Multiple editors may run at once; clients automatically select the first surviving instance
 in startup order. Use `--list` to see instance IDs and `--instance ID` to select another editor.
-For an agent-owned headless editor, start a separate process with `QT_QPA_PLATFORM=offscreen`
-set for that process alone. Use `state.get` on the selected instance to confirm the project.
+For an agent-owned headless editor, start a separate process with the offscreen Qt platform
+and omit the desktop's Qt theme and style overrides. On Linux, run:
+
+```bash
+env -u QT_QPA_PLATFORMTHEME -u QT_STYLE_OVERRIDE QT_QPA_PLATFORM=offscreen uv run namioto --ipc
+```
+
+If you already have the interpreter that runs Namioto, use `python -m namioto --ipc`
+in place of `uv run namioto --ipc`. Use `state.get` on the selected instance to confirm
+the project.
 
 ```bash
 uv run namioto-ctl status
@@ -287,8 +295,15 @@ Messages are JSON objects, one per line:
 ```
 
 These illustrate request, success, error and pushed-event shapes. Watchers receive events
-without polling. Python integrations can use `namioto.ipc.Client`; query `methods` for the
-running editor's methods and parameters.
+without polling. Python integrations can use `namioto.ipc.Client` with a resolved endpoint.
+Query `commands` for the running editor's methods and parameters.
+
+```python
+from namioto import ipc
+
+with ipc.Client(ipc.resolve_endpoint("INSTANCE_ID")) as client:
+    methods = client.request("commands")
+```
 
 ### Measure a vocal over IPC
 

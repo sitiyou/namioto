@@ -17,6 +17,10 @@ phrase review on its audio.
    python scripts/draft_timing.py --instance INSTANCE_ID /path/to/song-draft.nto > /path/to/draft-review.json
    ```
 
+   The draft prefers eighth-note placement when it can keep nearby attacks distinct.
+   It can retain provisional sixteenth-note boundaries for the next step. Check
+   `unmatched_pronunciation` alongside the aligned vocal before assigning a NOTE.
+
 2. **Review from the first line to the last.** Read each line with
    `analysis.phrase`. Prioritize clear karaoke entrances and a clean eighth-note
    roll. Check lyric ownership and audible attacks against the recording and

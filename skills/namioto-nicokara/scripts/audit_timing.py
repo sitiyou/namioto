@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Audit saved NOTE timings and check reasons for finer notation."""
+"""Audit saved NOTE structure, grid placement, and reasons for finer notation."""
 
 import argparse
 import json

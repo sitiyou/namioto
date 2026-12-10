@@ -62,6 +62,10 @@ sixteenth, thirty-second, or outside all three), with 1 ms of rounding tolerance
 its duration, or both. Durations are measured independently of the grid phase.
 Review `within_line_gaps` with the neighboring attacks at normal speed. Keep
 perceptible breaks, including breaks between clauses on the same display line.
+An audit with no grid exceptions confirms the notation fits the grid. Listen
+against the aligned vocal to verify each Sound's attack and release, including
+pickups and long vowels that could otherwise extend into silence. Use the phrase
+review to inspect any Sound whose NOTE is early, late, or assigned to its neighbor.
 
 Create `timing-reasons.json` as an object mapping exception `key` values to
 plain-language reasons, or use `{}` if there are no exceptions. For each row,
