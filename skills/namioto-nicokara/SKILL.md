@@ -9,6 +9,12 @@ description: Time karaoke lyrics against a recording or revise a saved .nto in N
 every lyric line yourself before handoff.** For an existing `.nto`, start with
 phrase review on its audio.
 
+**Choose the beat by ear whenever setting or revising the tempo.** At any BPM,
+compare the estimate with its half-time and double-time alternatives against
+the accompaniment and vocal phrasing. Treat detector values as estimates.
+Try whole-number BPM first. Use half-BPM steps only when the accompaniment
+drifts against the integer grid. [Check the beat and offset](references/timing-from-audio.md#check-the-eighth-note-grid)
+
 1. **Draft.** Open the aligned separated vocal in Namioto. Set the confirmed tempo
    and grid, and load the checked KRC. [Editor setup](references/timing-from-audio.md#build-the-initial-draft)
    Run from this skill directory with the editor's Python environment.

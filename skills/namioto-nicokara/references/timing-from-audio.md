@@ -4,8 +4,9 @@ Use the confirmed recording as the clock. For GAME, use a vocal stem aligned to 
 
 ## Build the initial draft
 
-1. Measure BPM on the original mix or matching accompaniment and confirm the
-   grid against the beat. Start a [dedicated headless Namioto editor](../../../docs/cli.md#remote-control),
+1. Measure BPM on the original mix or matching accompaniment and
+   [choose the beat and offset](#check-the-eighth-note-grid).
+   Start a [dedicated headless Namioto editor](../../../docs/cli.md#remote-control),
    open the aligned vocal with `audio.open`, and set the tempo and offset with
    `transport.set_bpm` and `transport.set_grid_offset`.
 2. Use `lyrics.set` to load [checked KRC](../../../docs/lyrics.md#write-krc).
@@ -25,10 +26,30 @@ prepare the first pass against the recording and spectrum.
 
 ## Check the eighth-note grid
 
-Confirm the beat and offset in the mix or accompaniment near the beginning,
-middle and end. Kick transients can clarify a consistent offset. Recheck BPM
-if the difference grows through the song. Compare a quick phrase, a held note
-and a repeated refrain to check that the grid preserves their rhythm.
+Compare WaveTone candidates from the mix or accompaniment with those from
+the aligned vocal. To reproduce the editor's ranking, analyze the audio
+loaded in that editor. Keep each estimate paired with its source.
+
+At normal playback speed, count along at the estimated BPM, half that rate
+and twice that rate. Listen for recurring strong beats, bass and drum accents,
+and where repeated phrases begin. Check how each pulse groups ordinary short
+syllables and sustained notes. The same onsets can fit as eighths at one
+tempo and quarters at twice that tempo. Choose the pulse that best preserves
+the audible accents and gives a readable rhythm. When candidates disagree,
+record which musical cues guided the choice.
+
+After choosing the pulse, test nearby whole-number tempos first. For each
+candidate, align the grid to the same early downbeat and keep that offset
+fixed while checking corresponding beats in the middle and near the end.
+A consistent lead or lag calls for an offset adjustment. If the gap grows
+steadily at the nearby integer tempos, try the intervening half-BPM value.
+For a 109.39 BPM estimate, check 109 and 110 before trying 109.5.
+If none fits, revisit the beat count and report any unresolved drift.
+Never copy finer decimals from the detector into the project.
+
+Keep a steady grid through small vocal timing deviations when the accompaniment
+holds its pulse. Compare a quick phrase, a held note and a repeated refrain
+to check that the grid preserves their rhythm.
 
 Use the [sixteenth-note guidance](../SKILL.md#sixteenth-note-timing) to judge
 finer boundaries in the context of neighboring attacks, pitch changes and
